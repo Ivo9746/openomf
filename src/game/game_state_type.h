@@ -115,6 +115,8 @@ typedef struct game_state_t {
     controller *menu_ctrl;
 
     str rectest_failures;
+
+    unsigned int demo_matches_played; // for --demo-soak
 } game_state;
 
 #endif // GAME_STATE_TYPE_H

@@ -201,6 +201,10 @@ void video_signal_scene_change(void) {
     current_renderer.signal_scene_change(current_renderer.ctx);
 }
 
+void video_clear_sprite_cache(void) {
+    current_renderer.clear_sprite_cache(current_renderer.ctx);
+}
+
 void video_render_prepare(unsigned framebuffer_options) {
     current_renderer.render_prepare(current_renderer.ctx, framebuffer_options);
 }

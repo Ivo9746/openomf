@@ -567,6 +567,11 @@ static void signal_draw_atlas(void *userdata, bool toggle) {
     ctx->draw_atlas = toggle;
 }
 
+static void clear_sprite_cache(void *userdata) {
+    gl3_context *ctx = userdata;
+    atlas_clear(ctx->atlas);
+}
+
 static void renderer_create(renderer *gl3_renderer) {
     gl3_renderer->ctx = omf_calloc(1, sizeof(gl3_context));
 }
@@ -599,4 +604,5 @@ void gl3_renderer_set_callbacks(renderer *gl3_renderer) {
     gl3_renderer->capture_screen = capture_screen;
     gl3_renderer->signal_scene_change = signal_scene_change;
     gl3_renderer->signal_draw_atlas = signal_draw_atlas;
+    gl3_renderer->clear_sprite_cache = clear_sprite_cache;
 }

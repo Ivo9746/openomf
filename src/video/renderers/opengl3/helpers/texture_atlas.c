@@ -97,3 +97,11 @@ void atlas_reset(texture_atlas *atlas) {
     sprite_packer_reset(atlas->packer);
     log_debug("Texture atlas reset");
 }
+
+void atlas_clear(texture_atlas *atlas) {
+    atlas_reset(atlas);
+    GLenum type = (sizeof(vga_pixel) == 2) ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE;
+    vga_pixel *zeros = omf_calloc((size_t)atlas->w * atlas->h, sizeof(vga_pixel));
+    texture_update(atlas->tex_unit, atlas->texture_id, 0, 0, atlas->w, atlas->h, GL_RED_INTEGER, type, zeros);
+    omf_free(zeros);
+}

@@ -1,0 +1,26 @@
+# Helpers shared by the state trace test scripts (RunRecTest.cmake, RunSoakTest.cmake, RunScreenshotTest.cmake).
+
+# Sets <out> to a description of the first line where the traces <expected> and <actual> differ, naming the
+# recording or match ("# ..." header line) it belongs to. Linear time: traces of long soaks have 10k+ lines.
+function(first_trace_difference expected actual out)
+    string(REPLACE "\n" ";" _le "${expected}")
+    string(REPLACE "\n" ";" _la "${actual}")
+    list(LENGTH _le _ne)
+    list(LENGTH _la _na)
+    set(_header "")
+    set(_i 0)
+    foreach(_e _a IN ZIP_LISTS _le _la)
+        if(NOT _e STREQUAL _a)
+            if(_i GREATER_EQUAL _ne OR _i GREATER_EQUAL _na)
+                break()
+            endif()
+            set(${out} "line ${_i} (${_header}):\n  expected: ${_e}\n  actual:   ${_a}" PARENT_SCOPE)
+            return()
+        endif()
+        if(_e MATCHES "^# ")
+            set(_header "${_e}")
+        endif()
+        math(EXPR _i "${_i} + 1")
+    endforeach()
+    set(${out} "trace lengths differ (expected ${_ne} lines, got ${_na})" PARENT_SCOPE)
+endfunction()

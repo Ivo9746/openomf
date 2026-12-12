@@ -2676,7 +2676,10 @@ void har_finished(object *obj) {
         game_state_find_object(obj->gs, game_state_get_player(obj->gs, h->player_id == 1 ? 0 : 1)->har_obj_id);
     har *har_enemy = object_get_userdata(obj_enemy);
 
-    if(har_enemy->state != STATE_DEFEAT && har_enemy->state != STATE_VICTORY && har_enemy->state != STATE_DONE) {
+    // Once a HAR is out of health, har_act() ignores input and the winner may be left in STATE_NONE until the arena
+    // puts it in STATE_VICTORY. The loser can still be falling then, i.e. not in STATE_DEFEAT yet.
+    if(game_state_hars_are_alive(obj->gs) && har_enemy->state != STATE_DEFEAT && har_enemy->state != STATE_VICTORY &&
+       har_enemy->state != STATE_DONE) {
         // har_act MUST provide a new state
         assert(h->state != STATE_NONE);
     }

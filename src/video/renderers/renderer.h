@@ -61,6 +61,7 @@ typedef void (*capture_screen_fn)(void *ctx, video_screenshot_signal screenshot_
 // Extra signals, implemented only if renderer implementation supports and/or requires it
 typedef void (*signal_scene_change_fn)(void *ctx);
 typedef void (*signal_draw_atlas_fn)(void *ctx, bool toggle);
+typedef void (*clear_sprite_cache_fn)(void *ctx);
 
 struct renderer {
     get_availability_fn get_availability;
@@ -88,6 +89,7 @@ struct renderer {
 
     signal_scene_change_fn signal_scene_change;
     signal_draw_atlas_fn signal_draw_atlas;
+    clear_sprite_cache_fn clear_sprite_cache;
 
     void *ctx;
 };

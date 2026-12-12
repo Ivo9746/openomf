@@ -176,6 +176,14 @@ void video_draw_full(const surface *src_surface, int x, int y, int w, int h, int
 void video_signal_scene_change(void);
 
 /**
+ * @brief Drop all cached sprite textures and wipe the cache storage
+ *
+ * Makes the next frame independent of everything drawn before it. Slow; meant for regression
+ * test screenshots.
+ */
+void video_clear_sprite_cache(void);
+
+/**
  * @brief Prepare for rendering a frame
  * @param framebuffer_options Framebuffer configuration options
  */

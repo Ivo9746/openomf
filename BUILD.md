@@ -76,9 +76,58 @@ Some useful CMake flags:
 | USE_SANITIZERS       | Enables asan and ubsan (dev only!)      | On/Off          | Off     |
 | USE_FORMAT           | Enables clang-format (dev only!)        | On/Off          | Off     |
 | USE_TIDY             | Enables clang-tidy (dev only!)          | On/Off          | Off     |
+| OMF_TEST_ASSETS      | Game data for REC tests (zip or folder) | path            | -       |
+| OMF_TEST_MESA_DIR    | Windows: Mesa DLLs for screenshot tests | path            | -       |
+| OMF_SCREENSHOT_TESTS | Screenshot tests with the system GL     | On/Off          | Off     |
 
 Note that when USE_FORMAT is selected, you can run command "make clangformat" to run code
 formatter to the entire codebase.
+
+### Running the tests
+
+With `USE_TESTS=ON`, `ctest` runs the unit tests. Test-enabled builds also include the NULL renderer
+and audio backend in every configuration, so the game can run headless in Debug and Release alike.
+
+When the original game data is available (`-DOMF_TEST_ASSETS=/path/to/openomf-assets.zip`, unpacked into
+`<build>/resources` at configure time), CTest also registers:
+
+- `rec.<NAME>`: plays `rectests/<NAME>.REC`, fails on any REC assertion, and compares the per-tick
+  simulation state trace (`--state-trace`) with the golden file `rectests/traces/<NAME>.trace`.
+- `soak.demo`: plays seeded AI-vs-AI demo matches (`--demo-soak`) twice; both runs must produce the same
+  trace, and it must match `rectests/traces/soak-demo-<n>.trace`.
+- `soak.<har>`: the same, with player 1 fixed to one HAR against all 11 (`--demo-soak-har`); together the 11 tests
+  cover all 121 pairings. These goldens keep every 50th tick plus an MD5 over all ticks of each match.
+- `shot.<NAME>` (only with Mesa, see below): plays a REC through the OpenGL3 renderer, captures the screen
+  right after given arena ticks (`--screenshot-at`) and compares the pixels with
+  `rectests/screenshots/<NAME>/`. Rendering must also leave the state trace unchanged.
+
+The screenshot tests need Mesa's software rasterizer (llvmpipe), so the images do not depend on the GPU or
+its driver. The test refuses to compare when the log shows any other GL renderer.
+
+- Windows: download a `mesa*-release-msvc.7z` from
+  [mesa-dist-win](https://github.com/pal1000/mesa-dist-win/releases) and pass its `x64` folder as
+  `-DOMF_TEST_MESA_DIR=...`. Each test runs a private copy of `openomf.exe` next to Mesa's `opengl32.dll`.
+- Linux: install Mesa and configure with `-DOMF_SCREENSHOT_TESTS=ON`. The tests set
+  `LIBGL_ALWAYS_SOFTWARE=1` and `GALLIUM_DRIVER=llvmpipe`; on a headless machine run them under `xvfb-run`.
+
+```
+$ ctest -C Debug -j 8 --output-on-failure      # everything
+$ ctest -C Debug -L rec                         # REC replays only
+$ ctest -C Debug -L shot                        # golden screenshots only
+```
+
+When a screenshot differs, the test prints the number of differing pixels and their region, and writes
+`diff-<image>.png` (differences in red) next to the capture in `<build>/rectest-work/<config>/shot.<NAME>/shots/`.
+
+A trace mismatch means the simulation changed. If the change is intended, regenerate the goldens and
+commit them together with the change:
+
+```
+$ cmake -E env OMF_UPDATE_GOLDENS=1 ctest -C Debug -L "rec|soak"
+$ cmake -E env OMF_UPDATE_GOLDENS=1 ctest -C Debug -L shot     # after an intended visual change
+```
+
+`run_rectests.sh` still works on Linux and macOS; it checks REC assertions only.
 
 ### PSP
 

@@ -3,9 +3,14 @@
 
 #include "utils/path.h"
 #include "utils/str.h"
+#include <stdbool.h>
+#include <stdint.h>
 
 // static tick duration, in ms
 #define STATIC_TICKS 10
+
+// maximum number of --screenshot-at ticks
+#define MAX_TEST_SCREENSHOTS 16
 
 typedef struct engine_init_flags {
     unsigned int net_mode;
@@ -18,6 +23,15 @@ typedef struct engine_init_flags {
     int warpspeed;
     int speed;
     bool exit_rec_on_assert_fail;
+    bool has_seed;             // --seed given: seed the random number generators deterministically (tests)
+    uint32_t seed;             // value for --seed
+    path state_trace;          // --state-trace: write per-tick simulation hashes here (tests)
+    unsigned int demo_matches; // --demo-soak: play this many AI-vs-AI demo matches, then exit (tests)
+    bool has_demo_har;         // --demo-soak-har given: fixed player 1 HAR, player 2 cycles through all HARs (tests)
+    int demo_har;              // value for --demo-soak-har
+    uint32_t screenshot_ticks[MAX_TEST_SCREENSHOTS]; // --screenshot-at: arena ticks to capture (tests)
+    int screenshot_count;                            // number of --screenshot-at ticks
+    path screenshot_dir;                             // --screenshot-dir: where captured PNGs go
 } engine_init_flags;
 
 int engine_init(const engine_init_flags *init_flags); // Init window, audiodevice, etc.

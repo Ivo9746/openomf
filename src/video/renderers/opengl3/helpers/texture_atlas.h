@@ -14,4 +14,7 @@ bool atlas_insert(texture_atlas *atlas, const vga_pixel *data, uint16_t w, uint1
 bool atlas_get(texture_atlas *atlas, const surface *surface, uint16_t *x, uint16_t *y, uint16_t *w, uint16_t *h);
 void atlas_reset(texture_atlas *atlas);
 
+// Like atlas_reset(), but also zeroes the texture itself. Slow, for tests.
+void atlas_clear(texture_atlas *atlas);
+
 #endif // TEXTURE_ATLAS_H

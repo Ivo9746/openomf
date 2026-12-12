@@ -126,18 +126,32 @@ if(USE_OPUSFILE)
     endif()
 endif()
 
+# With vcpkg and a multi-config generator, a plain find_library() can return the debug build
+# (<prefix>/debug/lib/x.lib) for every configuration, mixing debug and release C runtimes.
+# Given such a library, return a generator expression that picks the matching build per configuration.
+function(omf_library_per_config out lib)
+    string(REPLACE "/debug/lib/" "/lib/" _release "${lib}")
+    string(REGEX REPLACE "/lib/([^/]+)$" "/debug/lib/\\1" _debug "${_release}")
+    if(NOT _release STREQUAL _debug AND EXISTS "${_release}" AND EXISTS "${_debug}")
+        set(${out} "$<IF:$<CONFIG:Debug>,${_debug},${_release}>" PARENT_SCOPE)
+    else()
+        set(${out} "${lib}" PARENT_SCOPE)
+    endif()
+endfunction()
+
 if(OMF_USE_OPENGL_RENDERER)
     find_package(Epoxy REQUIRED)
-    add_library(openomf::epoxy UNKNOWN IMPORTED)
-    set_target_properties(openomf::epoxy PROPERTIES
-        IMPORTED_LOCATION "${EPOXY_LIBRARY}"
-        INTERFACE_INCLUDE_DIRECTORIES "${EPOXY_INCLUDE_DIR}")
+    omf_library_per_config(_epoxy_lib "${EPOXY_LIBRARY}")
+    add_library(openomf::epoxy INTERFACE IMPORTED)
+    target_link_libraries(openomf::epoxy INTERFACE "${_epoxy_lib}")
+    target_include_directories(openomf::epoxy INTERFACE "${EPOXY_INCLUDE_DIR}")
 endif()
 
 if(USE_TESTS)
     find_package(CUnit REQUIRED)
+    omf_library_per_config(_cunit_lib "${CUNIT_LIBRARY}")
     add_library(openomf::cunit INTERFACE IMPORTED)
-    target_link_libraries(openomf::cunit INTERFACE ${CUNIT_LIBRARY})
+    target_link_libraries(openomf::cunit INTERFACE "${_cunit_lib}")
     target_include_directories(openomf::cunit INTERFACE ${CUNIT_INCLUDE_DIR})
 endif()
 

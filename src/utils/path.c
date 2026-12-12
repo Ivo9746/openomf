@@ -89,15 +89,19 @@ bool path_create_tmpdir(path *path) {
     if(ret == 0 || ret > PATH_MAX_LENGTH) {
         return false;
     }
-    path_from_c(path, buf);
-
-    str component;
-    str_from_c(&component, "openomf.");
-    generate_noise(&component, 16);
-    path_append(path, str_c(&component));
-    str_free(&component);
-
-    if(!path_mkdir(path)) {
+    // rand() is not seeded here, so the noise alone repeats from process to process. Include the
+    // process id, and retry with new noise if the directory already exists.
+    bool created = false;
+    for(int attempt = 0; attempt < 16 && !created; attempt++) {
+        path_from_c(path, buf);
+        str component;
+        str_from_format(&component, "openomf.%lu.", (unsigned long)GetCurrentProcessId());
+        generate_noise(&component, 16);
+        path_append(path, str_c(&component));
+        str_free(&component);
+        created = path_mkdir(path);
+    }
+    if(!created) {
         return false;
     }
 #else

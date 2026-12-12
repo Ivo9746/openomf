@@ -1,5 +1,6 @@
 #include "controller/joystick.h"
 #include "engine.h"
+#include "game/common_defines.h"
 #include "game/game_state.h"
 #include "game/utils/settings.h"
 #include "game/utils/version.h"
@@ -16,6 +17,7 @@
 
 #include <enet/enet.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -66,10 +68,43 @@ int main(int argc, char *argv[]) {
     struct arg_str *trace_channels = arg_str0(NULL, "log-trace", "<channels>",
                                               "Comma-separated log channels to enable "
                                               "(ai,rec)");
+    struct arg_int *seed = arg_int0(NULL, "seed", "<n>", "Seed the random number generators with <n> (tests)");
+    struct arg_file *state_trace =
+        arg_file0(NULL, "state-trace", "<file>", "Write per-tick simulation state hashes to <file> (tests)");
+    struct arg_int *demo_soak =
+        arg_int0(NULL, "demo-soak", "<n>", "Play <n> AI-vs-AI demo matches, then exit (determinism soak test)");
+    struct arg_int *demo_soak_har =
+        arg_int0(NULL, "demo-soak-har", "<id>",
+                 "With --demo-soak: player 1 always uses HAR <id>, player 2 cycles through all HARs (tests)");
+    struct arg_int *screenshot_at = arg_intn(NULL, "screenshot-at", "<tick>", 0, MAX_TEST_SCREENSHOTS,
+                                             "Capture the screen right after this arena tick (tests)");
+    struct arg_file *screenshot_dir =
+        arg_file0(NULL, "screenshot-dir", "<dir>", "Folder for --screenshot-at captures (tests)");
     struct arg_end *end = arg_end(30);
-    void *argtable[] = {
-        help, vers, listen,           lobby, lobbyarg, connect, force_audio_backend, force_renderer, trace,
-        port, play, play_description, rec,   warp,     speed,   log_level,           trace_channels, end};
+    void *argtable[] = {help,
+                        vers,
+                        listen,
+                        lobby,
+                        lobbyarg,
+                        connect,
+                        force_audio_backend,
+                        force_renderer,
+                        trace,
+                        port,
+                        play,
+                        play_description,
+                        rec,
+                        warp,
+                        speed,
+                        log_level,
+                        trace_channels,
+                        seed,
+                        state_trace,
+                        demo_soak,
+                        demo_soak_har,
+                        screenshot_at,
+                        screenshot_dir,
+                        end};
     const char *progname = "openomf";
 
     // Make sure everything got allocated
@@ -170,6 +205,49 @@ int main(int argc, char *argv[]) {
     if(trace->count > 0) {
         trace_file = omf_strdup(trace->sval[0]);
     }
+
+    if(seed->count > 0) {
+        init_flags.has_seed = true;
+        init_flags.seed = (uint32_t)seed->ival[0];
+    }
+    if(state_trace->count > 0) {
+        path_from_c(&init_flags.state_trace, state_trace->filename[0]);
+#ifdef _MSC_VER
+        // Automated run: report failed assertions on stderr and exit, instead of waiting in a dialog box
+        _set_error_mode(_OUT_TO_STDERR);
+        _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+    }
+    if(demo_soak->count > 0) {
+        if(demo_soak->ival[0] < 1 || init_flags.playback > 0 || init_flags.net_mode != NET_MODE_NONE) {
+            fprintf(stderr, "--demo-soak needs a positive match count and cannot be combined with --play or netplay\n");
+            goto exit_0;
+        }
+        init_flags.demo_matches = (unsigned int)demo_soak->ival[0];
+    }
+    if(demo_soak_har->count > 0) {
+        if(demo_soak->count == 0 || demo_soak_har->ival[0] < 0 || demo_soak_har->ival[0] >= NUMBER_OF_HAR_TYPES) {
+            fprintf(stderr, "--demo-soak-har needs --demo-soak and a HAR id from 0 to %d\n", NUMBER_OF_HAR_TYPES - 1);
+            goto exit_0;
+        }
+        init_flags.has_demo_har = true;
+        init_flags.demo_har = demo_soak_har->ival[0];
+    }
+    if(screenshot_at->count > 0) {
+        if(screenshot_dir->count == 0) {
+            fprintf(stderr, "--screenshot-at needs --screenshot-dir\n");
+            goto exit_0;
+        }
+        path_from_c(&init_flags.screenshot_dir, screenshot_dir->filename[0]);
+        for(int i = 0; i < screenshot_at->count; i++) {
+            if(screenshot_at->ival[i] < 1) {
+                fprintf(stderr, "--screenshot-at ticks start at 1\n");
+                goto exit_0;
+            }
+            init_flags.screenshot_ticks[i] = (uint32_t)screenshot_at->ival[i];
+        }
+        init_flags.screenshot_count = screenshot_at->count;
+    }
 #endif // defined(USE_ARGTABLE)
 
     // Init log
@@ -217,8 +295,8 @@ int main(int argc, char *argv[]) {
         log_info("Git SHA1 hash: %s", git_sha1_hash);
     }
 
-    // Random seed
-    rand_seed(time(NULL));
+    // Random seed. Tests pass --seed so that runs are reproducible.
+    rand_seed(init_flags.has_seed ? init_flags.seed : (uint32_t)time(NULL));
 
     // Init config
     const path settings_filename = get_config_filename();

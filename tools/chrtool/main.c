@@ -113,7 +113,7 @@ int main(int argc, char *argv[]) {
     if(bkfile->count > 0) {
         path bk_filename;
         path_from_c(&bk_filename, bkfile->filename[0]);
-        int ret = sd_bk_load(&bk, &bk_filename);
+        ret = sd_bk_load(&bk, &bk_filename);
         if(ret != SD_SUCCESS) {
             printf("Unable to load BK file %s: %s.\n", path_c(&bk_filename), sd_get_error(ret));
             goto exit_1;
@@ -153,8 +153,7 @@ int main(int argc, char *argv[]) {
         printf("\nEnemies:\n");
         print_pilot_array_header();
         for(int i = 0; i < chr.pilot.enemies_inc_unranked; i++) {
-            sd_pilot *pilot = &chr.enemies[i]->pilot;
-            print_pilot_array_row(pilot, i);
+            print_pilot_array_row(&chr.enemies[i]->pilot, i);
         }
     }
 

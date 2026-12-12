@@ -69,6 +69,17 @@ set(OMF_AUDIO_BACKENDS "sdl" CACHE STRING "Semicolon-separated audio backend plu
 set(OMF_VIDEO_RENDERERS "opengl3" CACHE STRING "Semicolon-separated renderer plugins")
 option(OMF_STRIP_GNU_BINARIES "Strip GNU Release binaries at link time" ON)
 
+# The unit and REC tests drive the game headless through the NULL audio backend and renderer, so
+# test-enabled builds include them in every configuration (not only Debug). Builds without tests are unchanged.
+if(USE_TESTS)
+    if(NOT "null" IN_LIST OMF_AUDIO_BACKENDS)
+        list(APPEND OMF_AUDIO_BACKENDS "null")
+    endif()
+    if(NOT "null" IN_LIST OMF_VIDEO_RENDERERS)
+        list(APPEND OMF_VIDEO_RENDERERS "null")
+    endif()
+endif()
+
 set(OMF_USE_SDL_AUDIO_DRIVER OFF)
 if("sdl" IN_LIST OMF_AUDIO_BACKENDS)
     set(OMF_USE_SDL_AUDIO_DRIVER ON)
@@ -232,15 +243,21 @@ set_source_files_properties("src/audio/audio.c" PROPERTIES COMPILE_DEFINITIONS "
 
 # Remove all null-source code from OPENOMF_SRC
 list(FILTER OPENOMF_SRC EXCLUDE REGEX "(sound|music)_sources/null_")
-# Enable null sources in debug builds, for automated testing
+# Enable null sources in debug builds, for automated testing; in every configuration when the NULL
+# audio backend is selected explicitly (as test-enabled builds do).
+if("null" IN_LIST OMF_AUDIO_BACKENDS)
+    set(_null_sources_cond 1)
+else()
+    set(_null_sources_cond "$<CONFIG:Debug>")
+endif()
 list(APPEND OPENOMF_SRC
-    "$<$<CONFIG:Debug>:src/audio/sound_sources/null_sound_source.c>"
-    "$<$<CONFIG:Debug>:src/audio/sound_sources/null_sound_source.h>"
-    "$<$<CONFIG:Debug>:src/audio/music_sources/null_music_source.c>"
-    "$<$<CONFIG:Debug>:src/audio/music_sources/null_music_source.h>"
+    "$<${_null_sources_cond}:src/audio/sound_sources/null_sound_source.c>"
+    "$<${_null_sources_cond}:src/audio/sound_sources/null_sound_source.h>"
+    "$<${_null_sources_cond}:src/audio/music_sources/null_music_source.c>"
+    "$<${_null_sources_cond}:src/audio/music_sources/null_music_source.h>"
 )
 set_source_files_properties("src/game/audio/audio_sources.c"
-    PROPERTIES COMPILE_DEFINITIONS "$<$<CONFIG:Debug>:ENABLE_NULL_AUDIO_SOURCES>")
+    PROPERTIES COMPILE_DEFINITIONS "$<${_null_sources_cond}:ENABLE_NULL_AUDIO_SOURCES>")
 
 # Remove all render plugin source code from OPENOMF_SRC
 list(FILTER OPENOMF_SRC EXCLUDE REGEX "^src/video/renderers/.*/")
@@ -560,6 +577,12 @@ if(CUNIT_FOUND)
     message(STATUS "Development: Unit-tests are enabled")
 else()
     message(STATUS "Development: Unit-tests are disabled")
+endif()
+
+# REC replay regression tests (headless game runs); needs the OMF 2097 game data.
+if(USE_TESTS AND USE_ARGTABLE)
+    enable_testing()
+    include("cmake-scripts/RecTests.cmake")
 endif()
 
 if(BUILD_LANGUAGES)

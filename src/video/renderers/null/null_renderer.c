@@ -79,6 +79,9 @@ static void signal_scene_change(void *userdata) {
 static void signal_draw_atlas(void *userdata, bool toggle) {
 }
 
+static void clear_sprite_cache(void *userdata) {
+}
+
 static void renderer_create(renderer *gl3_renderer) {
 }
 static void renderer_destroy(renderer *gl3_renderer) {
@@ -108,4 +111,5 @@ void null_renderer_set_callbacks(renderer *gl3_renderer) {
     gl3_renderer->capture_screen = capture_screen;
     gl3_renderer->signal_scene_change = signal_scene_change;
     gl3_renderer->signal_draw_atlas = signal_draw_atlas;
+    gl3_renderer->clear_sprite_cache = clear_sprite_cache;
 }

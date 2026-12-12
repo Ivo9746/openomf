@@ -380,7 +380,16 @@ static void arena_end(scene *sc) {
             log_error("Failed to save pilot %s", str_c(&p1->chr->pilot.name));
         }
         if(is_demoplay(gs)) {
-            game_state_set_next(gs, SCENE_VS);
+            // --demo-soak: arena_end() runs on every dynamic tick until the scene switch happens,
+            // so count the match only on the first call (before a next scene has been requested).
+            if(gs->init_flags->demo_matches > 0 && gs->next_id == gs->this_id) {
+                gs->demo_matches_played++;
+            }
+            if(gs->init_flags->demo_matches > 0 && gs->demo_matches_played >= gs->init_flags->demo_matches) {
+                game_state_set_next(gs, SCENE_NONE);
+            } else {
+                game_state_set_next(gs, SCENE_VS);
+            }
         } else {
             game_state_set_next(gs, SCENE_NEWSROOM);
         }

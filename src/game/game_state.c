@@ -23,6 +23,7 @@
 #include "game/scenes/vs.h"
 #include "game/utils/serial.h"
 #include "game/utils/settings.h"
+#include "game/utils/state_trace.h"
 #include "resources/languages.h"
 #include "resources/modmanager.h"
 #include "resources/pilots.h"
@@ -391,13 +392,22 @@ int game_state_create(game_state *gs, const engine_init_flags *init_flags) {
         }
     }
 
-    random_seed(&gs->rand, time(NULL));
+    // Tests pass --seed so that runs are reproducible.
+    random_seed(&gs->rand, init_flags->has_seed ? init_flags->seed : (uint32_t)time(NULL));
 
     // Initialize scene
     scene_init(gs->sc);
     log_set_tick(scene_is_arena(gs->sc), 0);
 
     str_create(&gs->rectest_failures);
+
+    // Determinism soak test: go straight into AI-vs-AI demo matches (same path as the main menu's DEMO)
+    gs->demo_matches_played = 0;
+    if(init_flags->demo_matches > 0 && !is_rec_playback(gs) && init_flags->net_mode == NET_MODE_NONE) {
+        game_state_match_settings_reset(gs);
+        game_state_init_demo(gs);
+        game_state_set_next(gs, SCENE_VS);
+    }
 
     // All done
     return 0;
@@ -742,6 +752,17 @@ int game_state_swap_scene(game_state *gs, int scene_id) {
                                game_state_get_player(gs, 1)->ctrl->type != CTRL_TYPE_NETWORK);
     } else {
         modmanager_set_allowed(true);
+    }
+
+    // --demo-soak only: reseed both RNGs as each VS screen and arena starts, from the seed and the match
+    // number. Every match then depends only on those, not on how wall-clock timing affected earlier scenes
+    // (e.g. arena_end() repeating until the scene switch).
+    if(gs->init_flags->demo_matches > 0 &&
+       (scene_id == SCENE_VS || (scene_id >= SCENE_ARENA0 && scene_id <= SCENE_ARENA4))) {
+        uint32_t soak_seed =
+            gs->init_flags->seed * 1000003u + gs->demo_matches_played * 2u + (scene_id == SCENE_VS ? 0u : 1u);
+        rand_seed(soak_seed);
+        random_seed(&gs->rand, soak_seed);
     }
 
     // Initialize new scene with BK data etc.
@@ -1104,6 +1125,11 @@ void game_state_dynamic_tick(game_state *gs, bool replay) {
 
         // Increment tick
         gs->tick++;
+
+        if(!replay) {
+            // Regression tests: record the simulation state after this tick (no-op unless --state-trace)
+            state_trace_tick(gs);
+        }
     }
 
     if(!replay) {
@@ -1249,6 +1275,11 @@ void game_state_init_demo(game_state *gs) {
         // select random pilot and har
         player->pilot->pilot_id = rand_int(NUMBER_OF_PLAYABLE_PILOT_TYPES);
         player->pilot->har_id = rand_int(NUMBER_OF_HAR_TYPES);
+        if(gs->init_flags->has_demo_har) {
+            // --demo-soak-har: walk through the opponents systematically instead
+            player->pilot->har_id =
+                (i == 0) ? gs->init_flags->demo_har : (int)(gs->demo_matches_played % NUMBER_OF_HAR_TYPES);
+        }
         chr_score_reset(&player->score, 1);
 
         // set proper color

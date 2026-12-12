@@ -7,7 +7,9 @@
 #include "game/game_player.h"
 #include "game/game_state.h"
 #include "game/gui/osd/osd.h"
+#include "game/protos/scene.h"
 #include "game/utils/settings.h"
+#include "game/utils/state_trace.h"
 #include "platform/time.h"
 #include "resources/languages.h"
 #include "resources/modmanager.h"
@@ -55,6 +57,11 @@ int engine_init(const engine_init_flags *init_flags) {
     }
     if(strlen(init_flags->force_renderer) > 0) {
         renderer = init_flags->force_renderer;
+    }
+
+    // Simulation state trace for regression tests (no-op unless --state-trace was given)
+    if(!state_trace_open(&init_flags->state_trace)) {
+        goto exit_0;
     }
 
     // Initialize everything.
@@ -112,6 +119,7 @@ exit_2:
 exit_1:
     video_close();
 exit_0:
+    state_trace_close();
     return 1;
 }
 
@@ -139,6 +147,57 @@ void save_screenshot(const irect *r, unsigned char *data, bool flip) {
         log_error("Screenshot write operation failed (%s)", path_c(&filename));
     }
     omf_free(time);
+}
+
+// Regression tests (--screenshot-at): the frame is drawn right after the requested arena tick, so its
+// content depends only on the simulation, not on how ticks and frames interleave in wall-clock time.
+static path test_screenshot_file;
+static unsigned int test_screenshot_rec_id = UINT32_MAX;
+static uint32_t test_screenshots_taken = 0; // bit per --screenshot-at entry, for the current recording/match
+
+static void save_test_screenshot(const irect *r, unsigned char *data, bool flip) {
+    if(write_rgb_png(&test_screenshot_file, r->w, r->h, data, false, flip)) {
+        log_info("Test screenshot: %s", path_c(&test_screenshot_file));
+    } else {
+        log_error("Test screenshot write failed (%s)", path_c(&test_screenshot_file));
+    }
+}
+
+static void engine_take_test_screenshots(game_state *gs, const engine_init_flags *init_flags) {
+    if(init_flags->screenshot_count == 0 || !scene_is_arena(gs->sc) || gs->next_id != gs->this_id) {
+        return;
+    }
+    if(gs->rec_playback_id != test_screenshot_rec_id || gs->tick <= 1) {
+        test_screenshot_rec_id = gs->rec_playback_id;
+        test_screenshots_taken = 0;
+    }
+    for(int i = 0; i < init_flags->screenshot_count; i++) {
+        // Hit pause repeats a tick number; capture each requested tick once.
+        if(init_flags->screenshot_ticks[i] != gs->tick || (test_screenshots_taken & (1u << i))) {
+            continue;
+        }
+        test_screenshots_taken |= 1u << i;
+
+        char name[64];
+        snprintf(name, sizeof(name), "rec%u-tick%05u.png", gs->rec_playback_id, (unsigned)gs->tick);
+        test_screenshot_file = init_flags->screenshot_dir;
+        path_append(&test_screenshot_file, name);
+
+        // The OpenGL3 shadow shader samples up to one row below the sprite, where the texture atlas may hold
+        // a neighbour or leftovers of earlier frames. How many frames were drawn before this one depends on
+        // the wall clock, so start the captured frame from an empty atlas.
+        video_clear_sprite_cache();
+
+        // Same sequence as a normal frame in engine_run()
+        game_state_palette_transform(gs);
+        vga_state_render();
+        video_render_prepare(game_state_get_framebuffer_options(gs));
+        game_state_render(gs);
+        osd_render();
+        console_render();
+        video_schedule_screenshot(save_test_screenshot);
+        video_render_finish();
+    }
 }
 
 void save_palette_shot(void) {
@@ -373,6 +432,7 @@ void engine_run(const engine_init_flags *init_flags) {
                 game_state_dynamic_tick(gs, false);
                 // check if we need to replace the game state
                 engine_check_and_replace_game_state(&gs);
+                engine_take_test_screenshots(gs, init_flags);
                 dynamic_wait -= dyntick_ms;
                 if(gs->delay > 0) {
                     log_debug("applying delay %d", gs->delay);
@@ -423,5 +483,6 @@ void engine_close(void) {
     video_close();
     vga_state_close();
     modmanager_shutdown();
+    state_trace_close();
     log_info("Engine deinit successful.");
 }

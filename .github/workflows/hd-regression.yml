@@ -1,0 +1,125 @@
+name: HD regression
+
+# Phase 0 safety net (docs/hd-remaster/10-phase0-results.md): unit tests, REC replays and AI-vs-AI soaks with golden
+# simulation traces, and golden screenshots of the classic renderer.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'hd/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hd-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        uses: Eeems-Org/apt-cache-action@v1.5
+        with:
+          packages: cmake cmake-data ninja-build libcunit1-dev
+            libsdl2-mixer-dev libconfuse-dev libenet-dev libsdl2-dev libxmp-dev libpng-dev
+            libopusfile-dev libepoxy-dev gcc
+
+      - name: Get OpenOMF assets
+        uses: ./.github/actions/assets
+
+      - name: Build
+        run: |
+          cmake -DCMAKE_C_COMPILER=gcc \
+                -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
+                -DUSE_TESTS=On \
+                -DUSE_TOOLS=On \
+                -DUSE_MINIUPNPC=Off \
+                -DUSE_NATPMP=Off \
+                -DOMF_TEST_ASSETS="$GITHUB_WORKSPACE/openomf-assets.zip" \
+                -G "Ninja Multi-Config" \
+                -S . -B build-hd
+          cmake --build build-hd --config Debug -j $(nproc)
+          cmake --build build-hd --config Release -j $(nproc)
+
+      - name: Test Debug
+        run: ctest --test-dir build-hd -C Debug -j $(nproc) --output-on-failure --no-tests=error
+
+      - name: Test Release
+        if: ${{ !cancelled() }}
+        run: ctest --test-dir build-hd -C Release -j $(nproc) --output-on-failure --no-tests=error
+
+      - name: Keep the work folders of failed runs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-rectest-work
+          path: build-hd/rectest-work
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # Same build the golden images were made with
+      MESA_URL: https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z
+      MESA_SHA256: 64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Prepare VCPKG
+        uses: johnwason/vcpkg-action@v8
+        id: prepare-vcpkg
+        with:
+          manifest-dir: ${{ github.workspace }}
+          triplet: x64-windows-static
+          token: ${{ github.token }}
+          extra-args: --x-feature ci-deps
+
+      - uses: lukka/get-cmake@latest
+
+      - uses: step-security/msvc-dev-cmd@v1
+
+      - name: Get OpenOMF assets
+        uses: ./.github/actions/assets
+
+      - name: Get Mesa llvmpipe
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:MESA_URL -OutFile mesa.7z
+          if ((Get-FileHash mesa.7z -Algorithm SHA256).Hash -ne $env:MESA_SHA256) { throw 'Mesa archive checksum mismatch' }
+          7z x mesa.7z -omesa x64 | Out-Null
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -S . -B build-hd -G "Ninja Multi-Config" ${{ steps.prepare-vcpkg.outputs.vcpkg-cmake-config }} `
+            -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DUSE_TESTS=On -DUSE_TOOLS=On `
+            "-DOMF_TEST_ASSETS=$env:GITHUB_WORKSPACE/openomf-assets.zip" "-DOMF_TEST_MESA_DIR=$env:GITHUB_WORKSPACE/mesa/x64"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-hd --config Debug
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-hd --config Release
+
+      - name: Test Debug
+        run: ctest --test-dir build-hd -C Debug -j 4 --output-on-failure --no-tests=error
+
+      - name: Test Release
+        if: ${{ !cancelled() }}
+        run: ctest --test-dir build-hd -C Release -j 4 --output-on-failure --no-tests=error
+
+      - name: Keep the work folders of failed runs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-rectest-work
+          path: |
+            build-hd/rectest-work
+            !**/*.exe
+            !**/*.dll

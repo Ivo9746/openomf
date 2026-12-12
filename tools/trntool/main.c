@@ -135,18 +135,17 @@ int main(int argc, char *argv[]) {
         printf("Enemies:\n");
         print_pilot_array_header();
         for(unsigned i = 0; i < trn.enemy_count; i++) {
-            sd_pilot *pilot = trn.enemies[i];
-            print_pilot_array_row(pilot, (int)i);
+            print_pilot_array_row(trn.enemies[i], (int)i);
         }
 
         printf("\nLocales:\n");
         printf("ID Language   Title\n");
         for(int i = 0; i < MAX_TRN_LOCALES; i++) {
-            sd_tournament_locale *locale = trn.locales[i];
-            if(str_size(&locale->title) == 0) {
+            const sd_tournament_locale *trn_locale = trn.locales[i];
+            if(str_size(&trn_locale->title) == 0) {
                 continue;
             }
-            printf("%2d %-10s %-25s\n", i, language_names[i], str_c(&locale->title));
+            printf("%2d %-10s %-25s\n", i, language_names[i], str_c(&trn_locale->title));
         }
 
         print_info(&trn);
