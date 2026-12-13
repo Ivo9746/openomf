@@ -107,7 +107,7 @@ its driver. The test refuses to compare when the log shows any other GL renderer
 - Windows: download a `mesa*-release-msvc.7z` from
   [mesa-dist-win](https://github.com/pal1000/mesa-dist-win/releases) and pass its `x64` folder as
   `-DOMF_TEST_MESA_DIR=...`. Each test runs a private copy of `openomf.exe` next to Mesa's `opengl32.dll`.
-- Linux: install Mesa and configure with `-DOMF_SCREENSHOT_TESTS=ON`. The tests set
+- Linux: install Mesa and configure with `-DOMF_SCREENSHOT_TESTS=ON` (checked with Mesa 26.2.4). The tests set
   `LIBGL_ALWAYS_SOFTWARE=1` and `GALLIUM_DRIVER=llvmpipe`; on a headless machine run them under `xvfb-run`.
 
 ```

@@ -26,6 +26,7 @@ option is given), build configuration, or a Windows-only fix in tools and test h
 | Trace diff helper | `cmake-scripts/TraceDiff.cmake` | Reports the first differing trace line and the REC/match it belongs to, in linear time. |
 | Crash reporting in tests | `main.c` | With `--state-trace` on MSVC, a failed assertion prints to stderr and exits. Before, a dialog box waited for a click until the test timed out. |
 | Controller isolation | `cmake-scripts/NoControllers.cmake` | The test scripts turn off SDL's controller backends through environment variables, so a gamepad plugged into the test machine cannot influence a test. The game itself is unchanged. |
+| CI workflow | `.github/workflows/hd-regression.yml` | "HD regression": the complete suite on Linux (GCC) and Windows (MSVC), Debug and Release, on every push to an `hd/` branch. Upstream's own workflows are unchanged. |
 | Docs | `BUILD.md` "Running the tests" | |
 
 ## Upstream problems fixed along the way
@@ -65,6 +66,20 @@ option is given), build configuration, or a Windows-only fix in tools and test h
 - **Optimizer independence:** Release traces match the Debug goldens exactly.
 - **Sensitivity (mutation test):** nudging HAR x-position by 1/256 px per tick was caught by REC assertions in
   only 3 of 69 recordings; the golden traces caught all 69, each at its first tick.
+
+### CI
+
+All 95 tests first ran green on both systems on 2026-12-13, on GitHub-hosted runners in the fork `Ivo9746/openomf`:
+[run 49048826267](https://github.com/Ivo9746/openomf/actions/runs/49048826267), commit `900ba72e`.
+
+| Tests passed | Debug | Release |
+|---|---|---|
+| Windows (MSVC, Mesa 26.3.1 llvmpipe) | 95 of 95 | 95 of 95 |
+| Linux (Ubuntu 26.04, GCC 15.2, Mesa 26.2.4 llvmpipe under Xvfb) | 95 of 95 | 95 of 95 |
+
+- **Platform independence:** Linux matches the goldens that were recorded on Windows, both the simulation traces and
+  all 48 screenshots, although compiler, C library and Mesa version differ.
+- **Exit gate:** green on Windows and Linux CI with the goldens committed, so it is met.
 
 ## Determinism findings
 
@@ -108,9 +123,7 @@ Very rarely the game stops at startup on Windows with heap corruption (`0xC00003
 - The tests no longer open controllers, so they also no longer exercise this path. **Players with a controller could
   still hit the crash.** Next step: capture a crash dump, or run an AddressSanitizer build.
 
-## Not done yet (rest of Phase 0)
+## Known gaps
 
 - **Golden screenshots** cover arenas only: no menus, VS screen or newsroom, not the fifth arena (no REC uses it),
   and not Thorn or Shredder.
-- **Linux:** the new CTest suites have not run on Linux yet. Traces only hash integers and fixed-point
-  values, so they should match, but that is unverified. The exit gate needs Linux CI green.
