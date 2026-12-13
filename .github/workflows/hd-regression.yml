@@ -30,6 +30,7 @@ jobs:
           packages: cmake cmake-data ninja-build libcunit1-dev
             libsdl2-mixer-dev libconfuse-dev libenet-dev libsdl2-dev libxmp-dev libpng-dev
             libopusfile-dev libepoxy-dev gcc
+            xvfb xauth mesa-utils libgl1-mesa-dri libglx-mesa0 libegl-mesa0
 
       - name: Get OpenOMF assets
         uses: ./.github/actions/assets
@@ -43,17 +44,28 @@ jobs:
                 -DUSE_MINIUPNPC=Off \
                 -DUSE_NATPMP=Off \
                 -DOMF_TEST_ASSETS="$GITHUB_WORKSPACE/openomf-assets.zip" \
+                -DOMF_SCREENSHOT_TESTS=On \
                 -G "Ninja Multi-Config" \
                 -S . -B build-hd
           cmake --build build-hd --config Debug -j $(nproc)
           cmake --build build-hd --config Release -j $(nproc)
 
       - name: Test Debug
-        run: ctest --test-dir build-hd -C Debug -j $(nproc) --output-on-failure --no-tests=error
+        run: ctest --test-dir build-hd -C Debug -j $(nproc) -LE shot --output-on-failure --no-tests=error
 
       - name: Test Release
         if: ${{ !cancelled() }}
-        run: ctest --test-dir build-hd -C Release -j $(nproc) --output-on-failure --no-tests=error
+        run: ctest --test-dir build-hd -C Release -j $(nproc) -LE shot --output-on-failure --no-tests=error
+
+      - name: Test screenshots
+        if: ${{ !cancelled() }}
+        run: |
+          xvfb-run -a -s "-screen 0 1280x1024x24" env LIBGL_ALWAYS_SOFTWARE=1 glxinfo -B
+          for config in Debug Release; do
+            xvfb-run -a -s "-screen 0 1280x1024x24" \
+              ctest --test-dir build-hd -C $config -L shot -j $(nproc) --output-on-failure --no-tests=error || failed=1
+          done
+          exit ${failed:-0}
 
       - name: Keep the work folders of failed runs
         if: failure()
