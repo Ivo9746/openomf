@@ -1,0 +1,10 @@
+1 hud 212 196 0 0
+83 hud 212 1 0 0
+116 defeat p2 210 190
+116 hit-projectile p2 182 134
+117 hud 212 -21 800 0
+130 land p2 286 190
+162 scrap p1 105 190
+231 destruction p1 286 190
+425 hud 212 -21 40800 0
+# allocations 0

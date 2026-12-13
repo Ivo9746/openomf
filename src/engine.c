@@ -7,6 +7,8 @@
 #include "game/game_player.h"
 #include "game/game_state.h"
 #include "game/gui/osd/osd.h"
+#include "game/presentation/presentation_trace.h"
+#include "game/presentation/render_snapshot.h"
 #include "game/protos/scene.h"
 #include "game/utils/settings.h"
 #include "game/utils/state_trace.h"
@@ -32,6 +34,7 @@ static int run = 0;
 static int start_timeout = 30;
 static int enable_screen_updates = 1;
 static int debug_palette_number = 0;
+static render_snapshot_buffer snapshots;
 
 int engine_init(const engine_init_flags *init_flags) {
     const settings *setting = settings_get();
@@ -61,6 +64,9 @@ int engine_init(const engine_init_flags *init_flags) {
 
     // Simulation state trace for regression tests (no-op unless --state-trace was given)
     if(!state_trace_open(&init_flags->state_trace)) {
+        goto exit_0;
+    }
+    if(!presentation_trace_open(&init_flags->presentation_trace)) {
         goto exit_0;
     }
 
@@ -119,6 +125,7 @@ exit_2:
 exit_1:
     video_close();
 exit_0:
+    presentation_trace_close();
     state_trace_close();
     return 1;
 }
@@ -129,6 +136,9 @@ static void engine_check_and_replace_game_state(game_state **_gs) {
         // somebody wants to replace the game state
         game_state *new_gs = old_gs->new_state;
         *_gs = new_gs;
+        // The screen stays where it is until the next tick moves it
+        new_gs->shake_offset_x = old_gs->shake_offset_x;
+        new_gs->shake_offset_y = old_gs->shake_offset_y;
         game_state_free(old_gs);
         omf_free(old_gs);
 
@@ -136,6 +146,26 @@ static void engine_check_and_replace_game_state(game_state **_gs) {
         game_state_palette_transform(new_gs);
         vga_state_render();
     }
+}
+
+// Copy what the finished dynamic tick left to draw
+static void engine_snapshot_tick(game_state *gs) {
+    const size_t allocations = omf_allocation_count();
+    render_snapshot_buffer_advance(&snapshots, gs);
+    presentation_trace_add_allocations(omf_allocation_count() - allocations);
+    presentation_trace_tick(gs, render_snapshot_buffer_current(&snapshots));
+}
+
+// Draws the game from the current snapshot. The caller may draw more on top, and must call video_render_finish().
+static void engine_render_game(game_state *gs) {
+    const size_t allocations = omf_allocation_count();
+    render_snapshot_buffer_refresh(&snapshots, gs);
+    presentation_trace_add_allocations(omf_allocation_count() - allocations);
+
+    const render_snapshot *snapshot = render_snapshot_buffer_current(&snapshots);
+    video_move_target(snapshot->shake_x, snapshot->shake_y);
+    video_render_prepare(game_state_get_framebuffer_options(gs));
+    game_state_render_snapshot(gs, snapshot);
 }
 
 void save_screenshot(const irect *r, unsigned char *data, bool flip) {
@@ -191,8 +221,7 @@ static void engine_take_test_screenshots(game_state *gs, const engine_init_flags
         // Same sequence as a normal frame in engine_run()
         game_state_palette_transform(gs);
         vga_state_render();
-        video_render_prepare(game_state_get_framebuffer_options(gs));
-        game_state_render(gs);
+        engine_render_game(gs);
         osd_render();
         console_render();
         video_schedule_screenshot(save_test_screenshot);
@@ -432,6 +461,7 @@ void engine_run(const engine_init_flags *init_flags) {
                 game_state_dynamic_tick(gs, false);
                 // check if we need to replace the game state
                 engine_check_and_replace_game_state(&gs);
+                engine_snapshot_tick(gs);
                 engine_take_test_screenshots(gs, init_flags);
                 dynamic_wait -= dyntick_ms;
                 if(gs->delay > 0) {
@@ -451,8 +481,7 @@ void engine_run(const engine_init_flags *init_flags) {
 
         // Do the actual video rendering jobs
         if(enable_screen_updates) {
-            video_render_prepare(game_state_get_framebuffer_options(gs));
-            game_state_render(gs);
+            engine_render_game(gs);
             if(gs->debugger_render) {
                 game_state_debug(gs);
             }
@@ -483,6 +512,7 @@ void engine_close(void) {
     video_close();
     vga_state_close();
     modmanager_shutdown();
+    presentation_trace_close();
     state_trace_close();
     log_info("Engine deinit successful.");
 }

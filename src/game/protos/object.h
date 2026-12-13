@@ -139,8 +139,6 @@ struct object_t {
     uint8_t stride;
     uint8_t cast_shadow;
     int o_shadow_correction;
-    // pointer into obj->cur_sprite->data
-    surface *cur_surface;
 
     player_sprite_state sprite_state;
     player_animation_state animation_state;
@@ -166,7 +164,6 @@ struct object_t {
 void object_create(object *obj, game_state *gs, vec2i pos, vec2pt vel);
 void object_create_static(object *obj, game_state *gs);
 void object_render(object *obj);
-void object_render_shadow(object *obj);
 void object_palette_transform(object *obj);
 void object_debug(object *obj);
 void object_static_tick(object *obj);

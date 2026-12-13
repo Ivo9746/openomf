@@ -1,0 +1,13 @@
+1 hud 223 196 0 0
+48 hud 223 1 0 0
+103 hit p2 189 164
+103 defeat p2 210 190
+104 hud 223 -8 320 0
+111 land p2 258 190
+134 scrap p1 141 190
+206 wall p2 20 190
+207 scrap p1 61 190
+213 scrap p1 61 190
+256 destruction p1 252 190
+257 wall p2 300 190
+# allocations 0

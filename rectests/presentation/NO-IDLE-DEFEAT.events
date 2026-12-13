@@ -1,0 +1,15 @@
+1 hud 244 237 0 0
+135 hud 244 1 0 0
+194 hit p2 192 149
+194 defeat p2 210 190
+195 hud 244 -22 320 0
+197 shake -3 0
+198 shake -1 0
+199 shake 1 0
+200 shake 2 0
+201 shake 1 0
+202 shake 0 0
+203 shake -1 0
+205 shake 0 0
+207 land p2 279 190
+# allocations 0

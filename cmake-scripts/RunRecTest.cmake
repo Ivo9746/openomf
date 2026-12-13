@@ -1,9 +1,9 @@
 # Runs one REC replay test. Invoked by CTest through RecTests.cmake:
 #   cmake -DOPENOMF=<exe> -DRESOURCE_DIR=<dir> -DREC=<file.REC> -DDESCRIPTION=<text> -DGOLDEN=<file.trace>
-#         -DWORK_DIR=<dir> -DEXPECT_FAIL=<ON|OFF> -P RunRecTest.cmake
+#         -DPRESENTATION_GOLDEN=<file.events> -DWORK_DIR=<dir> -DEXPECT_FAIL=<ON|OFF> -P RunRecTest.cmake
 # Set the environment variable OMF_UPDATE_GOLDENS=1 to (re)write the golden trace instead of comparing.
 
-foreach(_var OPENOMF RESOURCE_DIR REC GOLDEN WORK_DIR)
+foreach(_var OPENOMF RESOURCE_DIR REC GOLDEN PRESENTATION_GOLDEN WORK_DIR)
     if(NOT DEFINED ${_var})
         message(FATAL_ERROR "RunRecTest.cmake: ${_var} is not set")
     endif()
@@ -18,9 +18,10 @@ set(ENV{OPENOMF_STATE_PATH} "${WORK_DIR}/state")
 set(ENV{OPENOMF_CONFIG_PATH} "${WORK_DIR}/config")
 
 set(_trace "${WORK_DIR}/state.trace")
+set(_events "${WORK_DIR}/presentation.events")
 execute_process(
     COMMAND "${OPENOMF}" --force-audio-backend=NULL --force-renderer=NULL --log-level=WARN --warp --seed=1
-            --state-trace "${_trace}" --play "${REC}" --play-description "${DESCRIPTION}"
+            --state-trace "${_trace}" --presentation-trace "${_events}" --play "${REC}" --play-description "${DESCRIPTION}"
     WORKING_DIRECTORY "${WORK_DIR}"
     RESULT_VARIABLE _result
     OUTPUT_VARIABLE _output
@@ -43,7 +44,17 @@ if(NOT EXISTS "${_trace}")
     message(FATAL_ERROR "No state trace was written for ${REC}")
 endif()
 
+# What the renderer receives: hits, blocks, landings, HUD values. Building and drawing it must not allocate memory.
+file(READ "${_events}" _actual_events)
+if(NOT _actual_events MATCHES "# allocations 0\n$")
+    string(REGEX MATCH "# allocations [0-9]+" _allocations "${_actual_events}")
+    message(FATAL_ERROR "Drawing allocated memory, or the presentation trace is incomplete: '${_allocations}' in ${_events}")
+endif()
+
 if("$ENV{OMF_UPDATE_GOLDENS}" STREQUAL "1")
+    get_filename_component(_presentation_dir "${PRESENTATION_GOLDEN}" DIRECTORY)
+    file(MAKE_DIRECTORY "${_presentation_dir}")
+    file(WRITE "${PRESENTATION_GOLDEN}" "${_actual_events}")
     get_filename_component(_golden_dir "${GOLDEN}" DIRECTORY)
     file(MAKE_DIRECTORY "${_golden_dir}")
     # Store the REC by file name only so goldens do not depend on where the checkout lives.
@@ -69,4 +80,16 @@ if(NOT _actual STREQUAL _expected)
     message(FATAL_ERROR "Simulation state trace differs from golden ${GOLDEN}\nFirst difference at ${_first}\n"
                         "Actual trace kept at ${_trace}")
 endif()
-message(STATUS "Assertions passed and state trace matches golden")
+
+if(NOT EXISTS "${PRESENTATION_GOLDEN}")
+    message(FATAL_ERROR "State trace matches, but there are no golden presentation events: ${PRESENTATION_GOLDEN}")
+endif()
+file(READ "${PRESENTATION_GOLDEN}" _expected_events)
+string(REPLACE "\r\n" "\n" _expected_events "${_expected_events}")
+if(NOT _actual_events STREQUAL _expected_events)
+    include("${CMAKE_CURRENT_LIST_DIR}/TraceDiff.cmake")
+    first_trace_difference("${_expected_events}" "${_actual_events}" _first)
+    message(FATAL_ERROR "Presentation events differ from golden ${PRESENTATION_GOLDEN}\nFirst difference at ${_first}\n"
+                        "Actual events kept at ${_events}")
+endif()
+message(STATUS "Assertions passed; state trace and presentation events match the goldens")

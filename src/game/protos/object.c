@@ -1,6 +1,7 @@
 #include "game/protos/object.h"
 #include "game/game_state.h"
 #include "game/objects/arena_constraints.h"
+#include "game/presentation/classic_render.h"
 #include "resources/af_move.h"
 #include "utils/allocator.h"
 #include "utils/log.h"
@@ -55,7 +56,6 @@ void object_create(object *obj, game_state *gs, vec2i pos, vec2pt vel) {
     obj->cur_sprite_id = -1;
     obj->sprite_override = 0;
     obj->sound_translation_table = NULL;
-    obj->cur_surface = NULL;
     obj->pal_offset = 0;
     obj->pal_limit = 255;
     obj->halt = 0;
@@ -351,129 +351,10 @@ void object_apply_controllable_velocity(object *obj, bool is_projectile, char in
 }
 
 void object_render(object *obj) {
-    // Stop here if cur_sprite_id is not set
-    if(obj->cur_sprite_id < 0) {
-        return;
+    snap_object snap;
+    if(snap_object_from_object(&snap, obj)) {
+        classic_render_object(&snap);
     }
-
-    const sprite *cur_sprite = animation_get_sprite(obj->cur_animation, obj->cur_sprite_id);
-    if(cur_sprite == NULL) {
-        return;
-    }
-
-    // Set current surface
-    obj->cur_surface = cur_sprite->data;
-
-    // Something to ease the pain ...
-    player_sprite_state *rstate = &obj->sprite_state;
-
-    // Position
-    int x;
-    int y;
-    int w = obj->cur_surface->render_w * obj->x_percent;
-    int h = obj->cur_surface->render_h * obj->y_percent;
-    vec2i pos = object_get_pos(obj);
-
-    // Set Y coord, take into account sprite flipping
-    if(rstate->flipmode & FLIP_VERTICAL) {
-        y = pos.y - ((cur_sprite->pos.y - rstate->o_correction.y) * obj->y_percent) - h;
-
-        if(obj->cur_animation->id == ANIM_JUMPING) {
-            y -= JUMP_COORD_ADJUSTMENT * 2;
-        }
-    } else {
-        y = pos.y + ((cur_sprite->pos.y + rstate->o_correction.y) * obj->y_percent);
-    }
-
-    // Flip to face the right direction
-    int flip_mode = rstate->flipmode;
-    if(object_get_direction(obj) == OBJECT_FACE_LEFT) {
-        flip_mode ^= FLIP_HORIZONTAL;
-    }
-
-    // Set X coord, take into account the HAR facing.
-    // Facing | Flip Flag | Result
-    //   0    |     0     |   0
-    //   1    |     0     |   1
-    //   0    |     1     |   1
-    //   1    |     1     |   0
-    if(flip_mode & FLIP_HORIZONTAL) {
-        x = pos.x - ((cur_sprite->pos.x + rstate->o_correction.x) * obj->x_percent) - w;
-    } else {
-        x = pos.x + ((cur_sprite->pos.x + rstate->o_correction.x) * obj->x_percent);
-    }
-
-    uint8_t opacity = rstate->blend_finish;
-    if(rstate->duration > 0) {
-        float moment = (float)rstate->timer / (float)rstate->duration;
-        float d = ((float)rstate->blend_finish - (float)rstate->blend_start) * moment;
-        opacity = clamp(rstate->blend_start + d, 0, 255);
-    }
-
-    int remap_offset = 0;
-    int remap_rounds = 0;
-    unsigned int options = 0;
-    if(object_has_effect(obj, EFFECT_GLOW)) {
-        remap_rounds = 1;
-        remap_offset = 3;
-
-        if(object_has_effect(obj, EFFECT_SATURATE)) {
-            remap_rounds = 10;
-        }
-    } else if(object_has_effect(obj, EFFECT_SHADOW)) {
-        remap_rounds = 1;
-        remap_offset = clamp((opacity * 4) >> 8, 0, 3) - 1;
-        opacity = 255; // Reset opacity for rendering
-    } else if(object_has_effect(obj, EFFECT_TRANSLUCENT)) {
-        options |= SPRITE_TRANSLUCENT;
-    } else if(object_has_effect(obj, EFFECT_ADD)) {
-        options |= SPRITE_INDEX_ADD;
-    }
-
-    video_draw_full(obj->cur_surface, x, y, w, h, remap_offset, remap_rounds, obj->pal_offset, obj->pal_limit, opacity,
-                    flip_mode, options);
-}
-
-void object_render_shadow(object *obj) {
-    if(obj->cur_sprite_id < 0 || !obj->cast_shadow) {
-        return;
-    }
-
-    const sprite *cur_sprite = animation_get_sprite(obj->cur_animation, obj->cur_sprite_id);
-    if(cur_sprite == NULL) {
-        return;
-    }
-
-    int x = object_px(obj);
-    int y = ARENA_FLOOR;
-    int w = cur_sprite->data->render_w * obj->x_percent;
-    int h = (cur_sprite->data->render_h * obj->y_percent) / 4;
-
-    // Determine X
-    int flip_mode = obj->sprite_state.flipmode;
-    if(object_get_direction(obj) == OBJECT_FACE_LEFT) {
-        flip_mode ^= FLIP_HORIZONTAL;
-    }
-
-    if(flip_mode & FLIP_HORIZONTAL) {
-        x += -((cur_sprite->pos.x + obj->sprite_state.o_correction.x) * obj->x_percent) - w;
-    } else {
-        x += ((cur_sprite->pos.x + obj->sprite_state.o_correction.x) * obj->x_percent);
-    }
-
-    player_sprite_state *state = &obj->sprite_state;
-    uint8_t opacity = state->blend_finish;
-    if(state->duration > 0) {
-        float moment = (float)state->timer / (float)state->duration;
-        float d = ((float)state->blend_finish - (float)state->blend_start) * moment;
-        opacity = clamp(state->blend_start + d, 0, 255);
-    }
-
-    int correction_y = obj->sprite_state.o_correction.y + obj->o_shadow_correction;
-    y += ((cur_sprite->pos.y + correction_y) * obj->y_percent) / 4;
-
-    // Draw the shadow, using the texture data to determine which remap to use (uses the first four remaps)
-    video_draw_full(cur_sprite->data, x, y, w, h, -1, 1, 0, 0, opacity, flip_mode, SPRITE_SHADOW);
 }
 
 void object_palette_transform(object *obj) {
@@ -523,7 +404,6 @@ void object_free(object *obj) {
         animation_free(obj->cur_animation);
         omf_free(obj->cur_animation);
     }
-    obj->cur_surface = NULL;
     obj->cur_animation = NULL;
 }
 
@@ -535,7 +415,6 @@ int object_clone_free(object *obj) {
         animation_free(obj->cur_animation);
         omf_free(obj->cur_animation);
     }
-    obj->cur_surface = NULL;
     obj->cur_animation = NULL;
     return 0;
 }

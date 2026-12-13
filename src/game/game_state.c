@@ -7,6 +7,9 @@
 #include "formats/pilot.h"
 #include "game/audio/sound_tracker.h"
 #include "game/common_defines.h"
+#include "game/objects/har.h"
+#include "game/presentation/classic_render.h"
+#include "game/presentation/presentation_trace.h"
 #include "game/protos/object.h"
 #include "game/protos/scene.h"
 #include "game/scenes/arena.h"
@@ -612,73 +615,98 @@ void cross_fade_transform(damage_tracker *damage, vga_palette *pal, void *userda
     damage_set_all(damage);
 }
 
-void game_state_render(game_state *gs) {
+static snap_layer snapshot_layer(int render_layer) {
+    switch(render_layer) {
+        case RENDER_LAYER_BOTTOM:
+            return SNAP_LAYER_BOTTOM;
+        case RENDER_LAYER_MIDDLE:
+            return SNAP_LAYER_MIDDLE;
+        case RENDER_LAYER_TOP:
+            return SNAP_LAYER_TOP;
+        default:
+            return SNAP_LAYER_NONE;
+    }
+}
+
+static void build_snapshot_hud(game_state *gs, snap_hud *hud, object *const har_objs[2]) {
+    hud->valid = scene_is_arena(gs->sc) && har_objs[0] != NULL && har_objs[1] != NULL;
+    if(!hud->valid) {
+        return;
+    }
+    for(int i = 0; i < 2; i++) {
+        const har *h = object_get_userdata(har_objs[i]);
+        hud->players[i].health = h->health;
+        hud->players[i].health_max = h->health_max;
+        hud->players[i].endurance = h->endurance;
+        hud->players[i].endurance_max = h->endurance_max;
+        hud->players[i].score = game_player_get_score(game_state_get_player(gs, i))->score;
+    }
+}
+
+/*
+ * Copies everything a renderer needs to know about the game objects. Does not modify the game state.
+ */
+void game_state_build_snapshot(game_state *gs, render_snapshot *snapshot) {
+    snapshot->tick = gs->tick;
+    snapshot->scene_id = gs->this_id;
+    snapshot->ms_per_tick = game_state_ms_per_dyntick(gs);
+    snapshot->shake_x = gs->shake_offset_x;
+    snapshot->shake_y = gs->shake_offset_y;
+    snapshot->background = &gs->sc->bk_data->background;
+
+    object *har_objs[2];
+    har_objs[0] = game_state_find_object(gs, game_state_get_player(gs, 0)->har_obj_id);
+    har_objs[1] = game_state_find_object(gs, game_state_get_player(gs, 1)->har_obj_id);
+    build_snapshot_hud(gs, &snapshot->hud, har_objs);
+
+    snapshot->count = 0;
     iterator it;
     render_obj *robj;
+    vector_iter_begin(&gs->objects, &it);
+    foreach(it, robj) {
+        if(snapshot->count >= SNAP_MAX_OBJECTS) {
+            log_error("Too many objects to draw, only the first %d are visible", SNAP_MAX_OBJECTS);
+            break;
+        }
+        snap_object *snap = &snapshot->objects[snapshot->count];
+        if(!snap_object_from_object(snap, robj->obj)) {
+            continue;
+        }
+        snap->layer = snapshot_layer(robj->layer);
+        for(int i = 0; i < 2; i++) {
+            if(robj->obj == har_objs[i]) {
+                snap->player_id = i;
+                snap->layer = har_is_active(robj->obj) ? SNAP_LAYER_HAR_ACTIVE : SNAP_LAYER_HAR_PASSIVE;
+                break;
+            }
+        }
+        snapshot->count++;
+    }
+}
 
+/*
+ * Draws the objects from the snapshot. Scene-specific graphics (HUD, menus) are still drawn directly.
+ */
+void game_state_render_snapshot(game_state *gs, const render_snapshot *snapshot) {
     // Render scene background
+    video_draw(snapshot->background, 0, 0);
     scene_render(gs->sc);
 
-    // Get har objects
-    object *har[2];
-    har[0] = game_state_find_object(gs, game_state_get_player(gs, 0)->har_obj_id);
-    har[1] = game_state_find_object(gs, game_state_get_player(gs, 1)->har_obj_id);
-
-    // Render BOTTOM layer
-    vector_iter_begin(&gs->objects, &it);
-    foreach(it, robj) {
-        if(robj->layer == RENDER_LAYER_BOTTOM) {
-            if(robj->obj == har[0] || robj->obj == har[1]) {
-                continue;
-            }
-            object_render(robj->obj);
-        }
-    }
-
-    // cast object shadows (scrap, projectiles, etc)
-    vector_iter_begin(&gs->objects, &it);
-    foreach(it, robj) {
-        object_render_shadow(robj->obj);
-    }
-
-    // Render passive HARs here
-    for(int i = 0; i < 2; i++) {
-        if(har[i] != NULL && !har_is_active(har[i])) {
-            object_render(har[i]);
-        }
-    }
-
-    // Render MIDDLE layer
-    vector_iter_begin(&gs->objects, &it);
-    foreach(it, robj) {
-        if(robj->layer == RENDER_LAYER_MIDDLE) {
-            if(robj->obj == har[0] || robj->obj == har[1]) {
-                continue;
-            }
-            object_render(robj->obj);
-        }
-    }
-
-    // Render active HARs here
-    for(int i = 0; i < 2; i++) {
-        if(har[i] != NULL && har_is_active(har[i])) {
-            object_render(har[i]);
-        }
-    }
-
-    // Render TOP layer
-    vector_iter_begin(&gs->objects, &it);
-    foreach(it, robj) {
-        if(robj->layer == RENDER_LAYER_TOP) {
-            if(robj->obj == har[0] || robj->obj == har[1]) {
-                continue;
-            }
-            object_render(robj->obj);
-        }
-    }
+    const size_t allocations = omf_allocation_count();
+    classic_render_objects(snapshot);
+    presentation_trace_add_allocations(omf_allocation_count() - allocations);
 
     // Render scene overlay (menus, etc.)
     scene_render_overlay(gs->sc);
+}
+
+/*
+ * Draws the game state as it is right now, also in the middle of a tick.
+ */
+void game_state_render(game_state *gs) {
+    static render_snapshot snapshot; // too large for the stack
+    game_state_build_snapshot(gs, &snapshot);
+    game_state_render_snapshot(gs, &snapshot);
 }
 
 unsigned game_state_get_framebuffer_options(game_state *gs) {
@@ -1073,7 +1101,8 @@ void game_state_dynamic_tick(game_state *gs, bool replay) {
     if((gs->screen_shake_horizontal > 0 || gs->screen_shake_vertical > 0) && !replay) {
         float shake_x = sin(gs->screen_shake_horizontal) * 5 * ((float)gs->screen_shake_horizontal / 15);
         float shake_y = sin(gs->screen_shake_vertical) * 5 * ((float)gs->screen_shake_vertical / 15);
-        video_move_target((int)shake_x, (int)shake_y);
+        gs->shake_offset_x = (int)shake_x;
+        gs->shake_offset_y = (int)shake_y;
         for(int i = 0; i < game_state_num_players(gs); i++) {
             game_player *gp = game_state_get_player(gs, i);
             controller *c = game_player_get_ctrl(gp);
@@ -1087,7 +1116,8 @@ void game_state_dynamic_tick(game_state *gs, bool replay) {
     } else {
         // XXX Occasionally the screen does not return back to normal position
         if(!replay) {
-            video_move_target(0, 0);
+            gs->shake_offset_x = 0;
+            gs->shake_offset_y = 0;
         }
     }
 

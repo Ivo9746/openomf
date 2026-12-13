@@ -102,6 +102,7 @@ typedef struct har_event_t {
         int wall;      // for hit wall
         int direction; // jump direction
     };
+    vec2i hit_coord; // point of impact for taken/blocked hits and hazard hits; (0, 0) if there is none
 } har_event;
 
 typedef void (*har_action_hook_cb)(int action, void *data);

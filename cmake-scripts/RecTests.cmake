@@ -2,7 +2,8 @@
 #
 # Every rectests/*.REC becomes a test "rec.<NAME>" that plays the recording headless and fails on any
 # REC assertion. When rectests/traces/<NAME>.trace exists, the per-tick simulation state trace
-# (--state-trace) must also match it exactly.
+# (--state-trace) must also match it exactly, and so must the events and HUD values that the renderer receives
+# (--presentation-trace, rectests/presentation/<NAME>.events).
 #
 # Game data: set OMF_TEST_ASSETS to openomf-assets.zip (or to a folder holding the OMF2097 files) and
 # the data is unpacked into <build>/resources at configure time. Without game data no REC test is added.
@@ -64,6 +65,7 @@ foreach(_rec ${_rec_files})
             "-DREC=${_rec}"
             "-DDESCRIPTION=${_desc}"
             "-DGOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_rec_name}.trace"
+            "-DPRESENTATION_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/presentation/${_rec_name}.events"
             "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/${_rec_name}"
             "-DEXPECT_FAIL=${_expect_fail}"
             -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunRecTest.cmake")

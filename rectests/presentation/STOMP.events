@@ -1,0 +1,80 @@
+1 hud 282 233 0 0
+193 hit p2 269 158
+194 hud 282 214 480 0
+195 wall p2 300 190
+196 shake 0 -6
+196 wall p2 300 190
+197 shake 0 0
+197 wall p2 300 190
+198 shake 0 5
+198 wall p2 300 190
+199 shake 0 6
+199 wall p2 300 190
+200 shake 0 0
+200 wall p2 300 190
+201 shake 0 -4
+201 hit p2 285 127
+202 hud 282 195 960 0
+202 shake 0 -5
+202 wall p2 300 190
+203 shake 0 -1
+203 wall p1 299 113
+203 wall p2 300 190
+204 shake 0 -6
+204 wall p1 299 108
+204 wall p2 300 190
+205 shake 0 0
+205 wall p1 299 104
+205 wall p2 300 190
+206 shake 0 5
+206 wall p1 299 100
+206 wall p2 300 190
+207 shake 0 6
+207 wall p1 299 97
+207 wall p2 300 190
+208 shake 0 0
+208 wall p1 299 95
+208 wall p2 300 190
+209 shake 0 -4
+209 wall p1 299 93
+210 shake 0 -5
+210 wall p1 299 92
+211 shake 0 -1
+211 wall p1 299 91
+212 shake 0 3
+212 wall p1 299 91
+213 shake 0 4
+213 wall p1 299 92
+214 shake 0 1
+214 wall p1 299 93
+215 shake 0 -2
+215 wall p1 299 95
+216 shake 0 -3
+216 wall p1 299 98
+217 shake 0 -1
+217 wall p1 299 101
+218 shake 0 1
+218 wall p1 299 105
+219 shake 0 2
+219 wall p1 299 109
+220 shake 0 1
+220 wall p1 299 114
+221 shake 0 0
+221 wall p1 299 120
+222 shake 0 -1
+222 wall p1 299 126
+223 wall p1 299 133
+224 shake 0 0
+224 wall p1 299 140
+225 hit p2 301 110
+226 hud 282 169 1440 0
+226 wall p2 300 190
+227 wall p2 300 190
+228 wall p2 300 190
+229 wall p2 300 190
+230 land p1 275 190
+230 wall p2 300 190
+231 wall p2 300 190
+232 wall p2 300 190
+338 hud 282 169 5280 0
+# allocations 0

@@ -35,6 +35,9 @@ void state_trace_close(void);
 /** @brief Write one trace line for the current tick. Call after the simulation tick has completed. */
 void state_trace_tick(game_state *gs);
 
+/** @brief True if the current tick is part of the regression traces (see the file comment for what is left out). */
+bool state_trace_covers_tick(game_state *gs);
+
 /**
  * @brief Hash of everything the simulation owns that can be compared tick by tick:
  *        all objects (position, velocity, animation, sprite, group/layer), HAR combat state,

@@ -71,6 +71,8 @@ int main(int argc, char *argv[]) {
     struct arg_int *seed = arg_int0(NULL, "seed", "<n>", "Seed the random number generators with <n> (tests)");
     struct arg_file *state_trace =
         arg_file0(NULL, "state-trace", "<file>", "Write per-tick simulation state hashes to <file> (tests)");
+    struct arg_file *presentation_trace = arg_file0(NULL, "presentation-trace", "<file>",
+                                                    "Write presentation events and HUD values to <file> (tests)");
     struct arg_int *demo_soak =
         arg_int0(NULL, "demo-soak", "<n>", "Play <n> AI-vs-AI demo matches, then exit (determinism soak test)");
     struct arg_int *demo_soak_har =
@@ -100,6 +102,7 @@ int main(int argc, char *argv[]) {
                         trace_channels,
                         seed,
                         state_trace,
+                        presentation_trace,
                         demo_soak,
                         demo_soak_har,
                         screenshot_at,
@@ -217,6 +220,9 @@ int main(int argc, char *argv[]) {
         _set_error_mode(_OUT_TO_STDERR);
         _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
+    }
+    if(presentation_trace->count > 0) {
+        path_from_c(&init_flags.presentation_trace, presentation_trace->filename[0]);
     }
     if(demo_soak->count > 0) {
         if(demo_soak->ival[0] < 1 || init_flags.playback > 0 || init_flags.net_mode != NET_MODE_NONE) {

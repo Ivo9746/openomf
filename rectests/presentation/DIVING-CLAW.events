@@ -1,0 +1,29 @@
+1 hud 201 196 0 0
+142 hit p2 197 131
+142 hit p2 210 190
+143 hud 201 195 800 0
+152 hud 201 168 800 0
+155 wall p2 299 114
+158 shake 5 0
+159 shake 6 0
+160 shake 0 0
+161 shake -4 0
+162 shake -5 0
+163 shake -1 0
+164 shake 3 0
+165 shake 4 0
+166 shake 1 0
+167 shake -2 0
+168 shake -3 0
+169 shake -1 0
+170 shake 1 0
+171 shake 2 0
+172 shake 1 0
+173 shake 0 0
+174 shake -1 0
+176 shake 0 0
+180 shake 0 -1
+181 shake 0 0
+183 land p1 36 190
+187 land p2 263 190
+# allocations 0

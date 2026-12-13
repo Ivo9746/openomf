@@ -1,0 +1,14 @@
+1 hud 212 196 0 0
+132 hit p2 254 121
+133 hud 212 189 160 0
+146 wall p2 299 137
+147 wall p2 299 141
+148 wall p2 299 146
+149 wall p2 299 152
+150 wall p2 299 158
+151 wall p2 299 165
+152 wall p2 299 173
+153 wall p2 299 182
+154 wall p2 300 190
+154 land p2 300 190
+# allocations 0

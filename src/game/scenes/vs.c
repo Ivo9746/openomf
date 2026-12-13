@@ -608,7 +608,6 @@ int vs_create(scene *scene) {
             surface_multiply_decal(har_sprite->data, animation_get_sprite(ani, scrape_no)->data, rand_int(160),
                                    rand_int(120));
         }
-        player1_har->cur_surface = har_sprite->data;
     }
 
     if(player2->pilot != NULL) {

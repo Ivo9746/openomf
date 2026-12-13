@@ -1,0 +1,28 @@
+1 hud 223 196 0 0
+120 wall p2 300 190
+121 wall p2 300 190
+122 wall p2 300 190
+123 wall p2 300 190
+124 wall p2 300 190
+125 wall p2 300 190
+126 hit p2 295 172
+126 hit p2 302 190
+126 wall p2 300 190
+127 hud 223 190 1120 0
+127 wall p2 300 190
+129 shake -4 0
+130 shake -5 0
+131 shake -1 0
+132 shake 3 0
+133 shake 4 0
+134 shake 1 0
+135 shake -2 0
+136 shake -3 0
+137 shake -1 0
+138 shake 1 0
+139 shake 2 0
+140 shake 1 0
+141 shake 0 0
+142 shake -1 0
+144 shake 0 0
+# allocations 0

@@ -1,0 +1,21 @@
+1 hud 223 196 0 0
+500 hit p2 220 163
+500 hit p2 220 190
+501 hud 223 190 1120 0
+503 shake -4 0
+504 shake -5 0
+505 shake -1 0
+506 shake 3 0
+507 shake 4 0
+508 shake 1 0
+509 shake -2 0
+510 shake -3 0
+511 shake -1 0
+512 shake 1 0
+513 shake 2 0
+514 shake 1 0
+515 shake 0 0
+516 shake -1 0
+518 shake 0 0
+586 hud 223 139 1120 0
+# allocations 0

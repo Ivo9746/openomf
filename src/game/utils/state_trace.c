@@ -15,7 +15,6 @@
 
 static FILE *trace_file = NULL;
 static unsigned int last_rec_id = UINT32_MAX;
-static uint32_t rec_end_tick = 0;
 static uint32_t int_tick_base = 0; // gs->int_tick at the arena's first tick
 
 bool state_trace_open(const path *filename) {
@@ -117,26 +116,41 @@ static uint32_t rec_last_input_tick(const sd_rec_file *rec) {
     return max_tick;
 }
 
-void state_trace_tick(game_state *gs) {
-    if(trace_file == NULL || gs->offscreen || !scene_is_arena(gs->sc)) {
-        return;
+bool state_trace_covers_tick(game_state *gs) {
+    static const sd_rec_file *cached_rec = NULL;
+    static unsigned int cached_rec_id = UINT32_MAX;
+    static uint32_t rec_end_tick = 0;
+
+    if(gs->offscreen || !scene_is_arena(gs->sc)) {
+        return false;
     }
     // Once the arena has asked for a scene change, the switch itself happens on the wall-clock driven
     // static tick, so how many dynamic ticks still run before it varies from run to run. Stop here.
     if(gs->next_id != gs->this_id) {
+        return false;
+    }
+    if(is_rec_playback(gs)) {
+        if(gs->rec != cached_rec || gs->rec_playback_id != cached_rec_id) {
+            cached_rec = gs->rec;
+            cached_rec_id = gs->rec_playback_id;
+            rec_end_tick = rec_last_input_tick(gs->rec) + 1;
+        }
+        // After the recording's input runs out, the scene exit is scheduled on the wall-clock driven
+        // static tick, so the number of trailing ticks varies from run to run. They are not part of the test.
+        return gs->tick <= rec_end_tick;
+    }
+    return true;
+}
+
+void state_trace_tick(game_state *gs) {
+    if(trace_file == NULL || !state_trace_covers_tick(gs)) {
         return;
     }
     if(is_rec_playback(gs)) {
         if(gs->rec_playback_id != last_rec_id) {
             last_rec_id = gs->rec_playback_id;
-            rec_end_tick = rec_last_input_tick(gs->rec) + 1;
             fprintf(trace_file, "# rec %u %s\n", gs->rec_playback_id,
                     path_c(&gs->init_flags->rec_files[gs->rec_playback_id]));
-        }
-        // After the recording's input runs out, the scene exit is scheduled on the wall-clock driven
-        // static tick, so the number of trailing ticks varies from run to run. They are not part of the test.
-        if(gs->tick > rec_end_tick) {
-            return;
         }
     } else if(gs->tick == 1) {
         // Arena ticks restart at every scene change: label each match (demo soak)

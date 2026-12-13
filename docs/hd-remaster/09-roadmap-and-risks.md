@@ -19,7 +19,7 @@ Each phase ends with an **exit gate**. A phase isn't started until the previous 
 - Screen shake moved from `video_move_target`-in-tick to snapshot → renderer.
 - Presentation event queue fed from HAR hooks; suppressed for `offscreen` and replay states.
 - A separate presentation RNG.
-- **Exit gate:** hash traces identical, classic golden images **pixel-identical**, no new allocations per frame (checked with an allocator counter).
+- **Exit gate:** hash traces identical, classic golden images **pixel-identical**, no new allocations per frame (checked with an allocator counter). *(Done: see doc 11.)*
 
 ### Phase 2: Decouple collision from displayed art
 - Original surface always used for `intersect.c` and `object_get_size`; mod/HD textures stored separately.

@@ -31,6 +31,7 @@ void sound_tracker_test_suite(CU_pSuite suite);
 int sound_tracker_suite_init(void);
 int sound_tracker_suite_free(void);
 void log_channel_test_suite(CU_pSuite suite);
+void presentation_test_suite(CU_pSuite suite);
 
 int main(int argc, char **argv) {
     CU_pSuite suite = NULL;
@@ -41,6 +42,12 @@ int main(int argc, char **argv) {
     }
 
     // Init suites
+    CU_pSuite presentation_suite = CU_add_suite("Presentation", NULL, NULL);
+    if(presentation_suite == NULL) {
+        goto end;
+    }
+    presentation_test_suite(presentation_suite);
+
     CU_pSuite str_suite = CU_add_suite("String", NULL, NULL);
     if(str_suite == NULL) {
         goto end;

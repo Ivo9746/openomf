@@ -1,0 +1,20 @@
+1 hud 212 196 0 0
+105 hit p2 223 190
+106 hud 212 196 800 0
+124 shake 0 -4
+125 shake 0 -5
+126 hud 212 158 800 0
+126 shake 0 -1
+127 shake 0 3
+128 shake 0 4
+129 shake 0 1
+130 shake 0 -2
+131 shake 0 -3
+132 shake 0 -1
+133 shake 0 1
+134 shake 0 2
+135 shake 0 1
+136 shake 0 0
+137 shake 0 -1
+139 shake 0 0
+# allocations 0

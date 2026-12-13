@@ -19,6 +19,8 @@
 | 07 | [Audio, Windows packaging, test coverage](07-audio-packaging-tests.md) | Audio architecture, packaging, test coverage |
 | 08 | [Recommended HD renderer architecture](08-hd-renderer-architecture.md) | HD renderer design |
 | 09 | [Roadmap, dependencies, technical debt & risks](09-roadmap-and-risks.md) | Roadmap, risk register, technical debt |
+| 10 | [Phase 0 results](10-phase0-results.md) | Test baseline: state traces, soak tests, golden screenshots, CI |
+| 11 | [Phase 1 results](11-phase1-results.md) | Render snapshot, classic renderer from the snapshot, presentation events |
 
 ---
 

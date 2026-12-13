@@ -73,6 +73,8 @@ typedef struct game_state_t {
     // For screen shaking
     int screen_shake_horizontal;
     int screen_shake_vertical;
+    int shake_offset_x; // Resulting screen offset; presentation only
+    int shake_offset_y;
 
     int arena;
 

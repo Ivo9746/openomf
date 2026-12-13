@@ -11,6 +11,7 @@
 #include "game/objects/har.h"
 #include "game/objects/projectile.h"
 #include "game/objects/scrap.h"
+#include "game/presentation/presentation_events.h"
 #include "game/protos/intersect.h"
 #include "game/scenes/arena.h"
 #include "hazard.h"
@@ -52,11 +53,73 @@ void har_free(object *obj) {
     object_set_userdata(obj, NULL);
 }
 
+// Tell the presentation side (effects, lights, camera) what happened. Never read back by the simulation.
+static void present_har_event(const har_event *event, game_state *gs) {
+    if(gs->offscreen) {
+        return; // Netplay is re-simulating ticks that were already shown
+    }
+    presentation_event out;
+    switch(event->type) {
+        case HAR_EVENT_TAKE_HIT:
+            out.type = PRESENTATION_EVENT_HIT;
+            break;
+        case HAR_EVENT_TAKE_HIT_PROJECTILE:
+            out.type = PRESENTATION_EVENT_HIT_PROJECTILE;
+            break;
+        case HAR_EVENT_HAZARD_HIT:
+            out.type = PRESENTATION_EVENT_HIT_HAZARD;
+            break;
+        case HAR_EVENT_BLOCK:
+            out.type = PRESENTATION_EVENT_BLOCK;
+            break;
+        case HAR_EVENT_BLOCK_PROJECTILE:
+            out.type = PRESENTATION_EVENT_BLOCK_PROJECTILE;
+            break;
+        case HAR_EVENT_HIT_WALL:
+            out.type = PRESENTATION_EVENT_WALL;
+            break;
+        case HAR_EVENT_LAND:
+            out.type = PRESENTATION_EVENT_LAND;
+            break;
+        case HAR_EVENT_STUN:
+            out.type = PRESENTATION_EVENT_STUN;
+            break;
+        case HAR_EVENT_DEFEAT:
+            out.type = PRESENTATION_EVENT_DEFEAT;
+            break;
+        case HAR_EVENT_SCRAP:
+            out.type = PRESENTATION_EVENT_SCRAP;
+            break;
+        case HAR_EVENT_DESTRUCTION:
+            out.type = PRESENTATION_EVENT_DESTRUCTION;
+            break;
+        default:
+            return; // Nothing to see
+    }
+    const object *obj =
+        game_state_find_object(gs, game_player_get_har_obj_id(game_state_get_player(gs, event->player_id)));
+    if(obj == NULL) {
+        return;
+    }
+    out.player_id = event->player_id;
+    out.tick = gs->tick;
+    out.pos = object_get_pos(obj);
+
+    // Throws have no hit pixel: the collision code leaves their coordinate at (0, 0), which is outside the arena.
+    const bool is_impact = out.type <= PRESENTATION_EVENT_BLOCK_PROJECTILE;
+    if(is_impact && (event->hit_coord.x != 0 || event->hit_coord.y != 0)) {
+        out.pos = event->hit_coord;
+    }
+    presentation_events_push(&out);
+}
+
 /* hooks */
 
 void fire_hooks(har *h, har_event event, controller *ctrl) {
     iterator it;
     har_hook *hook;
+
+    present_har_event(&event, ctrl->gs);
 
     list_iter_begin(&h->har_hooks, &it);
     foreach(it, hook) {
@@ -125,9 +188,10 @@ void har_event_enemy_block(har *h, af_move *move, bool projectile, controller *c
     fire_hooks(h, event, ctrl);
 }
 
-void har_event_block(har *h, af_move *move, bool projectile, controller *ctrl) {
+void har_event_block(har *h, af_move *move, bool projectile, vec2i hit_coord, controller *ctrl) {
     har_event event;
     memset(&event, 0, sizeof(event));
+    event.hit_coord = hit_coord;
     event.type = projectile ? HAR_EVENT_BLOCK_PROJECTILE : HAR_EVENT_BLOCK;
     event.player_id = h->player_id;
     event.move = move;
@@ -135,9 +199,10 @@ void har_event_block(har *h, af_move *move, bool projectile, controller *ctrl) {
     fire_hooks(h, event, ctrl);
 }
 
-void har_event_take_hit(har *h, af_move *move, bool projectile, controller *ctrl) {
+void har_event_take_hit(har *h, af_move *move, bool projectile, vec2i hit_coord, controller *ctrl) {
     har_event event;
     memset(&event, 0, sizeof(event));
+    event.hit_coord = hit_coord;
     event.type = projectile ? HAR_EVENT_TAKE_HIT_PROJECTILE : HAR_EVENT_TAKE_HIT;
     event.player_id = h->player_id;
     event.move = move;
@@ -155,9 +220,10 @@ void har_event_land_hit(har *h, af_move *move, bool projectile, controller *ctrl
     fire_hooks(h, event, ctrl);
 }
 
-void har_event_hazard_hit(har *h, bk_info *info, controller *ctrl) {
+void har_event_hazard_hit(har *h, bk_info *info, vec2i hit_coord, controller *ctrl) {
     har_event event;
     memset(&event, 0, sizeof(event));
+    event.hit_coord = hit_coord;
     event.type = HAR_EVENT_HAZARD_HIT;
     event.player_id = h->player_id;
     event.info = info;
@@ -1386,7 +1452,7 @@ int har_collide_with_har(object *obj_a, object *obj_b, int loop) {
         if(har_is_blocking(obj_b, move) && !player_frame_isset(obj_a, TAG_BN)) {
             a->damage_done = 1;
             har_event_enemy_block(a, move, false, ctrl_a);
-            har_event_block(b, move, false, ctrl_b);
+            har_event_block(b, move, false, hit_coord, ctrl_b);
             har_block(obj_b, hit_coord, move->block_stun);
             if(player_frame_isset(obj_a, TAG_I) && move->next_move) {
                 har_set_ani(obj_a, move->next_move, 0);
@@ -1432,7 +1498,7 @@ int har_collide_with_har(object *obj_a, object *obj_b, int loop) {
             object_set_direction(obj_b, object_get_direction(obj_a) * -1);
         }
 
-        har_event_take_hit(b, move, false, ctrl_b);
+        har_event_take_hit(b, move, false, hit_coord, ctrl_b);
         har_event_land_hit(a, move, false, ctrl_a);
 
         if(object_is_airborne(obj_a) && object_is_airborne(obj_b)) {
@@ -1562,7 +1628,7 @@ void har_collide_with_projectile(object *o_har, object *o_pjt) {
                 object_set_finished(o_pjt, false);
             }
             har_event_enemy_block(other, move, true, ctrl_other);
-            har_event_block(h, move, true, ctrl);
+            har_event_block(h, move, true, hit_coord, ctrl);
             // Clear damage received flag, as projectiles always trigger a block.
             // This is especially true for electra's shards.
             h->damage_received = 0;
@@ -1634,7 +1700,7 @@ void har_collide_with_projectile(object *o_har, object *o_pjt) {
 
         projectile_mark_hit(o_pjt);
 
-        har_event_take_hit(h, move, true, ctrl);
+        har_event_take_hit(h, move, true, hit_coord, ctrl);
         har_event_land_hit(other, move, true, ctrl_other);
 
         har_spawn_scrap(o_har, hit_coord, move->block_stun);
@@ -1702,7 +1768,7 @@ void har_collide_with_hazard(object *o_har, object *o_hzd) {
         har_take_damage(o_har, move);
         omf_free(move);
         controller *ctrl = game_player_get_ctrl(game_state_get_player(o_har->gs, h->player_id));
-        har_event_hazard_hit(h, anim, ctrl);
+        har_event_hazard_hit(h, anim, hit_coord, ctrl);
         // fire enemy hazard hit event
         object *enemy_obj = game_state_find_object(
             o_har->gs, game_player_get_har_obj_id(game_state_get_player(o_har->gs, !h->player_id)));

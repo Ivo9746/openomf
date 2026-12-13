@@ -78,6 +78,8 @@ if(USE_TESTS)
     if(NOT "null" IN_LIST OMF_VIDEO_RENDERERS)
         list(APPEND OMF_VIDEO_RENDERERS "null")
     endif()
+    # Lets the tests check that drawing a frame does not allocate memory.
+    add_compile_definitions(OMF_COUNT_ALLOCATIONS)
 endif()
 
 set(OMF_USE_SDL_AUDIO_DRIVER OFF)

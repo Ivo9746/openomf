@@ -4,6 +4,7 @@
 #include "audio/sound_opts.h"
 #include "formats/rec_assertion.h"
 #include "game/game_state_type.h"
+#include "game/presentation/render_snapshot.h"
 #include "game/utils/serial.h"
 #include "utils/random.h"
 #include "utils/vector.h"
@@ -27,7 +28,9 @@ void game_state_match_settings_defaults(game_state *gs);
 int game_state_create(game_state *gs, const engine_init_flags *init_flags);
 void game_state_free(game_state *gs);
 bool game_state_handle_event(game_state *gs, SDL_Event *event);
+void game_state_build_snapshot(game_state *gs, render_snapshot *snapshot);
 void game_state_render(game_state *gs);
+void game_state_render_snapshot(game_state *gs, const render_snapshot *snapshot);
 unsigned game_state_get_framebuffer_options(game_state *gs);
 void game_state_palette_transform(game_state *gs);
 void game_state_debug(game_state *gs);

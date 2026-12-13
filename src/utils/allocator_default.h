@@ -23,6 +23,16 @@ static const char _text_malloc_error[] = "malloc(%" PRI_SIZE_T ") failed";
 static const char _text_calloc_error[] = "calloc(%" PRI_SIZE_T ", %" PRI_SIZE_T ") failed";
 static const char _text_realloc_error[] = "realloc(%p, %" PRI_SIZE_T ") failed";
 
+/** @brief Number of allocations made by this thread so far. Always 0 without OMF_COUNT_ALLOCATIONS (test builds). */
+size_t omf_allocation_count(void);
+
+/** @internal */
+#ifdef OMF_COUNT_ALLOCATIONS
+void omf_count_allocation(void);
+#else
+#define omf_count_allocation() ((void)0)
+#endif
+
 /** @internal */
 #define omf_free_real(ptr) free(ptr)
 
@@ -33,6 +43,7 @@ static const char _text_realloc_error[] = "realloc(%p, %" PRI_SIZE_T ") failed";
  */
 static inline void *omf_malloc_real(size_t size, const char *file, int line) {
     assert(size > 0);
+    omf_count_allocation();
     void *ret = malloc(size);
     if(ret != NULL) {
         return ret;
@@ -48,6 +59,7 @@ static inline void *omf_malloc_real(size_t size, const char *file, int line) {
 static inline void *omf_calloc_real(size_t nmemb, size_t size, const char *file, int line) {
     assert(size > 0);
     assert(nmemb > 0);
+    omf_count_allocation();
     void *ret = calloc(nmemb, size);
     if(ret != NULL) {
         return ret;
@@ -62,6 +74,7 @@ static inline void *omf_calloc_real(size_t nmemb, size_t size, const char *file,
  */
 static inline void *omf_realloc_real(void *ptr, size_t size, const char *file, int line) {
     assert(size > 0);
+    omf_count_allocation();
     void *ret = realloc(ptr, size);
     if(ret != NULL) {
         return ret;

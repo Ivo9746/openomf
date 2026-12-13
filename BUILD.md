@@ -92,7 +92,9 @@ When the original game data is available (`-DOMF_TEST_ASSETS=/path/to/openomf-as
 `<build>/resources` at configure time), CTest also registers:
 
 - `rec.<NAME>`: plays `rectests/<NAME>.REC`, fails on any REC assertion, and compares the per-tick
-  simulation state trace (`--state-trace`) with the golden file `rectests/traces/<NAME>.trace`.
+  simulation state trace (`--state-trace`) with the golden file `rectests/traces/<NAME>.trace`. It also
+  compares what the renderer receives (`--presentation-trace`: hits, blocks, landings, HUD values, screen shake)
+  with `rectests/presentation/<NAME>.events`, and fails if building or drawing a frame allocated memory.
 - `soak.demo`: plays seeded AI-vs-AI demo matches (`--demo-soak`) twice; both runs must produce the same
   trace, and it must match `rectests/traces/soak-demo-<n>.trace`.
 - `soak.<har>`: the same, with player 1 fixed to one HAR against all 11 (`--demo-soak-har`); together the 11 tests
@@ -119,7 +121,8 @@ $ ctest -C Debug -L shot                        # golden screenshots only
 When a screenshot differs, the test prints the number of differing pixels and their region, and writes
 `diff-<image>.png` (differences in red) next to the capture in `<build>/rectest-work/<config>/shot.<NAME>/shots/`.
 
-A trace mismatch means the simulation changed. If the change is intended, regenerate the goldens and
+A state trace mismatch means the simulation changed; a presentation events mismatch means the renderer receives
+something else. If the change is intended, regenerate the goldens and
 commit them together with the change:
 
 ```

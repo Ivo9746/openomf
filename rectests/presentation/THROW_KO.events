@@ -1,0 +1,158 @@
+1 hud 223 196 0 0
+124 hit p2 204 150
+125 hud 223 187 320 0
+134 hit p2 224 169
+135 hud 223 178 640 0
+151 hit p2 252 178
+152 hud 223 152 1120 0
+160 wall p2 299 168
+161 wall p2 299 169
+162 wall p2 299 171
+163 wall p2 299 174
+164 wall p2 299 177
+165 wall p2 299 181
+166 wall p2 299 186
+167 wall p2 300 190
+168 wall p2 299 187
+169 shake 0 -1
+170 shake 0 0
+170 wall p2 299 183
+172 wall p2 299 182
+174 wall p2 299 184
+176 wall p2 299 189
+177 land p2 299 190
+205 hit p2 281 167
+206 hud 223 143 1440 0
+206 wall p2 300 190
+207 wall p2 300 190
+208 wall p2 300 190
+209 wall p2 300 190
+210 wall p2 300 190
+211 wall p2 300 190
+212 wall p2 300 190
+217 hit p2 273 143
+218 hud 223 117 1920 0
+218 wall p2 300 190
+219 wall p2 300 190
+220 shake -3 0
+220 wall p2 300 190
+221 shake -1 0
+221 wall p2 300 190
+222 shake 1 0
+222 wall p2 300 190
+223 shake 2 0
+223 wall p2 300 190
+224 shake 1 0
+224 wall p2 300 190
+225 shake 0 0
+226 shake -1 0
+228 shake 0 0
+242 hit p2 273 143
+243 hud 223 91 2400 0
+243 wall p2 300 190
+244 wall p2 300 190
+245 shake -3 0
+245 wall p2 300 190
+246 shake -1 0
+246 wall p2 300 190
+247 shake 1 0
+247 wall p2 300 190
+248 shake 2 0
+248 wall p2 300 190
+249 shake 1 0
+249 wall p2 300 190
+250 shake 0 0
+250 wall p2 300 190
+251 shake -1 0
+251 wall p2 300 190
+253 shake 0 0
+253 wall p2 300 190
+255 land p2 300 190
+275 stun p2 300 190
+279 hit p2 269 157
+280 hud 223 65 2880 0
+280 wall p2 300 190
+281 wall p2 300 190
+282 shake -3 0
+282 wall p2 300 190
+283 shake -1 0
+283 wall p2 300 190
+284 shake 1 0
+284 wall p2 300 190
+285 shake 2 0
+285 wall p2 300 190
+286 shake 1 0
+286 wall p2 300 190
+287 shake 0 0
+288 shake -1 0
+290 shake 0 0
+304 hit p2 275 143
+305 hud 223 39 3360 0
+305 wall p2 300 190
+306 wall p2 300 190
+307 shake -3 0
+307 wall p2 300 190
+308 shake -1 0
+308 wall p2 300 190
+309 shake 1 0
+309 wall p2 300 190
+310 shake 2 0
+310 wall p2 300 190
+311 shake 1 0
+311 wall p2 300 190
+312 shake 0 0
+313 shake -1 0
+315 shake 0 0
+330 hit p2 284 160
+331 hud 223 13 3840 0
+331 wall p2 300 190
+332 wall p2 300 190
+333 shake -3 0
+333 wall p2 300 190
+334 shake -1 0
+334 wall p2 300 190
+335 shake 1 0
+335 wall p2 300 190
+336 shake 2 0
+336 wall p2 300 190
+337 shake 1 0
+337 wall p2 300 190
+338 shake 0 0
+339 shake -1 0
+341 shake 0 0
+359 hit p2 277 167
+360 hud 223 4 4160 0
+360 wall p2 300 190
+361 wall p2 300 190
+362 wall p2 300 190
+363 wall p2 300 190
+364 wall p2 300 190
+365 wall p2 300 190
+366 wall p2 300 190
+410 hit p2 301 163
+410 hit p2 300 190
+410 defeat p2 300 190
+411 hud 223 -2 5280 0
+411 wall p2 300 190
+413 shake -4 0
+414 shake -5 0
+415 shake -1 0
+416 shake 3 0
+417 shake 4 0
+418 shake 1 0
+419 shake -2 0
+420 shake -3 0
+421 shake -1 0
+422 shake 1 0
+423 shake 2 0
+424 shake 1 0
+425 shake 0 0
+426 shake -1 0
+428 shake 0 0
+495 defeat p2 245 190
+496 hud 223 -53 5280 0
+514 shake 0 -1
+515 shake 0 0
+521 hud 223 196 5280 0
+538 hud 223 196 10560 0
+# allocations 0

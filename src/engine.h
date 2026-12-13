@@ -26,6 +26,7 @@ typedef struct engine_init_flags {
     bool has_seed;             // --seed given: seed the random number generators deterministically (tests)
     uint32_t seed;             // value for --seed
     path state_trace;          // --state-trace: write per-tick simulation hashes here (tests)
+    path presentation_trace;   // --presentation-trace: write presentation events here (tests)
     unsigned int demo_matches; // --demo-soak: play this many AI-vs-AI demo matches, then exit (tests)
     bool has_demo_har;         // --demo-soak-har given: fixed player 1 HAR, player 2 cycles through all HARs (tests)
     int demo_har;              // value for --demo-soak-har
