@@ -1,11 +1,13 @@
 # Golden screenshot test for the classic renderer. Invoked by CTest through RecTests.cmake:
 #   cmake -DOPENOMF=<exe> -DIMGDIFF=<exe> -DRESOURCE_DIR=<dir> -DREC=<file.REC> -DTICKS=<t1;t2;...>
 #         -DGOLDEN_DIR=<dir> -DTRACE_GOLDEN=<file.trace> -DWORK_DIR=<dir> [-DMESA_DIR=<dir>]
-#         [-DRENDERER=<name>] [-DGAME_ARGS=<arg;arg>] -P RunScreenshotTest.cmake
+#         [-DRENDERER=<name>] [-DGAME_ARGS=<arg;arg>] [-DDIFFERENT_FROM=<dir>] -P RunScreenshotTest.cmake
 # Plays the REC through the OpenGL3 renderer on Mesa llvmpipe (software rendering, so results do not depend on
 # the GPU or its driver), captures the screen right after each tick in TICKS and compares the pixels with
 # GOLDEN_DIR/rec0-tick<NNNNN>.png. The simulation trace must still match the REC's golden trace.
 # RENDERER (default OpenGL3) and GAME_ARGS run another renderer against the same or other golden images.
+# DIFFERENT_FROM: at least one capture must differ from the image of the same name there (a test of an option
+# that changes the picture, such as interpolation, must not pass by drawing the plain frames).
 # Set OMF_UPDATE_GOLDENS=1 to (re)write the golden images instead of comparing.
 
 foreach(_var OPENOMF IMGDIFF RESOURCE_DIR REC TICKS GOLDEN_DIR TRACE_GOLDEN WORK_DIR)
@@ -111,6 +113,29 @@ foreach(_tick ${TICKS})
         string(APPEND _failures "  ${_name}: ${_diff_output}")
     endif()
 endforeach()
+
+if(DEFINED DIFFERENT_FROM AND NOT DIFFERENT_FROM STREQUAL "" AND _failures STREQUAL "")
+    set(_differ 0)
+    foreach(_tick ${TICKS})
+        string(LENGTH "${_tick}" _len)
+        math(EXPR _pad "5 - ${_len}")
+        string(REPEAT "0" ${_pad} _zeros)
+        set(_name "rec0-tick${_zeros}${_tick}.png")
+        file(COPY "${DIFFERENT_FROM}/${_name}" DESTINATION "${WORK_DIR}/other")
+        execute_process(
+            COMMAND "${IMGDIFF}" "${WORK_DIR}/other/${_name}" "${WORK_DIR}/shots/${_name}"
+            RESULT_VARIABLE _other_result
+            OUTPUT_QUIET ERROR_QUIET)
+        if(NOT _other_result EQUAL 0)
+            math(EXPR _differ "${_differ} + 1")
+        endif()
+    endforeach()
+    if(_differ EQUAL 0)
+        string(APPEND _failures "  every capture equals the one in ${DIFFERENT_FROM}\n")
+    else()
+        message(STATUS "${_differ} capture(s) differ from ${DIFFERENT_FROM}, as they should")
+    endif()
+endif()
 
 if(NOT _failures STREQUAL "")
     message(FATAL_ERROR "${RENDERER} output differs from the golden images (${_gl_renderer}):\n${_failures}"

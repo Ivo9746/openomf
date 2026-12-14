@@ -166,6 +166,11 @@ static void hd_art_toggled(component *c, void *userdata, int pos) {
     video_reinit_renderer();
 }
 
+// OpenGL3-HD: snapshot interpolation on or off, applied from the next frame.
+static void interpolation_toggled(component *c, void *userdata, int pos) {
+    hd_pack_configure_interpolation(pos != 0);
+}
+
 // OpenGL3-HD: widescreen arenas on or off, applied from the next frame.
 static void widescreen_toggled(component *c, void *userdata, int pos) {
     hd_pack_configure_widescreen(pos != 0);
@@ -349,6 +354,12 @@ component *menu_hd_create(scene *s) {
                                       "wider window, up to 21:9. Menus stay 4:3.",
                                       widescreen_toggled, NULL, &setting->video.widescreen, offon_opts, 2);
     menu_attach(menu, wide);
+    component *interpolation =
+        textselector_create_bind_opts("SMOOTH MOTION",
+                                      "With the OpenGL3-HD renderer: draw moving objects between two game ticks. "
+                                      "Off shows each tick as it is.",
+                                      interpolation_toggled, NULL, &setting->video.interpolation, offon_opts, 2);
+    menu_attach(menu, interpolation);
     menu_attach(menu, button_create("DONE", "Back to configuration.", false, false, menu_hd_done, s));
     return menu;
 }

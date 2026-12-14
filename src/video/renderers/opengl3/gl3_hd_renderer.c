@@ -146,8 +146,9 @@ typedef struct gl3_hd_context {
     bool draw_atlas;
     irect culling_area;
 
-    uint64_t framerate_limit;
-    uint64_t last_tick;
+    uint64_t framerate_limit; // frame period in performance counter ticks, 0 = no limit
+    uint64_t next_frame;      // when the next frame may start (frame pacing), 0 = no schedule yet
+    uint64_t last_present;    // when the last frame was handed to the window system
 
     object_array_blend_mode current_blend_mode;
     GLuint palette_prog_id;
@@ -189,6 +190,31 @@ static void set_framerate_limit(gl3_hd_context *ctx, int framerate_limit) {
     } else {
         ctx->framerate_limit = (1.0 / framerate_limit) * SDL_GetPerformanceFrequency();
     }
+    ctx->next_frame = 0;
+}
+
+// Frame pacing: frames start on a fixed schedule, one period apart, so that rounding and oversleeping do not add
+// up. Sleep while the next start is more than PACE_SPIN_US away (SDL_Delay is only good to about a millisecond),
+// then wait out the rest in a busy loop. A frame that is late by less than a period is caught up; one that is later
+// starts a new schedule. The wait comes after the swap, before the next frame polls input, so it adds no latency.
+#define PACE_SPIN_US 2000
+
+static void pace_frame(gl3_hd_context *ctx) {
+    const uint64_t period = ctx->framerate_limit;
+    uint64_t now = SDL_GetPerformanceCounter();
+    if(ctx->next_frame == 0 || now > ctx->next_frame + period) {
+        ctx->next_frame = now + period;
+        return;
+    }
+    const uint64_t spin = SDL_GetPerformanceFrequency() * PACE_SPIN_US / 1000000;
+    while(now + spin < ctx->next_frame) {
+        SDL_Delay(1);
+        now = SDL_GetPerformanceCounter();
+    }
+    while(now < ctx->next_frame) {
+        now = SDL_GetPerformanceCounter();
+    }
+    ctx->next_frame += period;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -493,7 +519,7 @@ static bool setup_context(void *userdata, int window_w, int window_h, bool fulls
     ctx->target_move_x = 0;
     ctx->target_move_y = 0;
     ctx->current_blend_mode = MODE_SET;
-    ctx->last_tick = SDL_GetPerformanceCounter();
+    ctx->next_frame = 0;
     set_framerate_limit(ctx, framerate_limit);
     if(scaling_mode != 0) {
         log_info("HD renderer: the scaling filter setting is not used, the HD layer is drawn at output resolution");
@@ -760,6 +786,11 @@ static void draw_background(void *userdata, const surface *background) {
     ctx->drawing_background = false;
 }
 
+static uint64_t last_present(void *userdata) {
+    const gl3_hd_context *ctx = userdata;
+    return ctx->last_present;
+}
+
 static void set_anchor(void *userdata, video_anchor anchor, float amount) {
     gl3_hd_context *ctx = userdata;
     ctx->anchor = anchor;
@@ -1003,15 +1034,10 @@ static void render_finish(void *userdata) {
         ctx->screenshot_cb = NULL;
     }
     SDL_GL_SwapWindow(ctx->window);
+    ctx->last_present = SDL_GetPerformanceCounter();
 
     if(ctx->framerate_limit != 0) {
-        const uint64_t frame_time = SDL_GetPerformanceCounter() - ctx->last_tick;
-        if(frame_time < ctx->framerate_limit) {
-            const double wait = ctx->framerate_limit - frame_time;
-            const double ms_conv = SDL_GetPerformanceFrequency() / 1000;
-            SDL_Delay(wait / ms_conv);
-        }
-        ctx->last_tick = SDL_GetPerformanceCounter();
+        pace_frame(ctx);
     }
     if(ctx->frame % 60 == 0) {
         free_idle_textures(ctx);
@@ -1101,4 +1127,6 @@ void gl3_hd_renderer_set_callbacks(renderer *r) {
     r->clear_sprite_cache = clear_sprite_cache;
     r->draw_background = draw_background;
     r->set_anchor = set_anchor;
+    r->last_present = last_present;
+    r->hd_presentation = true;
 }

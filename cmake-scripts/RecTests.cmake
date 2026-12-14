@@ -244,7 +244,54 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
                 "-DGAME_ARGS=--hd-pack=${_wide_work}/no-pack$<SEMICOLON>--widescreen$<SEMICOLON>--window=640x360"
                 -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
         set_tests_properties("shot-wide.${_name}" PROPERTIES LABELS "shot;wide" TIMEOUT 300)
+
+        # Snapshot interpolation (docs/hd-remaster/16-phase6-results.md): Original+ with each capture drawn halfway
+        # between the tick before and the captured tick. At least one capture must differ from the Original image,
+        # and the trace stays the same. With interpolation at 1 (every other test) the images are the Original ones.
+        # In three RECs nothing moves at the captured ticks (a frozen HAR, a grab, a win pose): no difference there.
+        set(_interp_other "${CMAKE_SOURCE_DIR}/rectests/screenshots/${_name}")
+        if(_name MATCHES "^(STASIS-FREEZES|SHADOW-GRAB|KATANA_WINPOSE)\$")
+            set(_interp_other "")
+        endif()
+        set(_interp_work "${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-interp.${_name}")
+        add_test(NAME "shot-interp.${_name}"
+            COMMAND ${CMAKE_COMMAND}
+                "-DOPENOMF=$<TARGET_FILE:openomf>"
+                "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                "-DREC=${CMAKE_SOURCE_DIR}/rectests/${_name}.REC"
+                "-DTICKS=${_parts}"
+                "-DGOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-interp/${_name}"
+                "-DDIFFERENT_FROM=${_interp_other}"
+                "-DTRACE_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_name}.trace"
+                "-DWORK_DIR=${_interp_work}"
+                "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                "-DRENDERER=OpenGL3-HD"
+                "-DGAME_ARGS=--hd-pack=${_interp_work}/no-pack$<SEMICOLON>--screenshot-alpha=0.5"
+                -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
+        set_tests_properties("shot-interp.${_name}" PROPERTIES LABELS "shot;interp" TIMEOUT 300)
     endforeach()
+
+    # The SMOOTH MOTION switch: with --no-interpolation the same half-tick captures are the Original images.
+    list(GET _shot_recs 0 _entry)
+    string(REPLACE " " ";" _parts "${_entry}")
+    list(POP_FRONT _parts _name)
+    set(_interp_work "${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-interp-off.${_name}")
+    add_test(NAME "shot-interp-off.${_name}"
+        COMMAND ${CMAKE_COMMAND}
+            "-DOPENOMF=$<TARGET_FILE:openomf>"
+            "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+            "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+            "-DREC=${CMAKE_SOURCE_DIR}/rectests/${_name}.REC"
+            "-DTICKS=${_parts}"
+            "-DGOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots/${_name}"
+            "-DTRACE_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_name}.trace"
+            "-DWORK_DIR=${_interp_work}"
+            "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+            "-DRENDERER=OpenGL3-HD"
+            "-DGAME_ARGS=--hd-pack=${_interp_work}/no-pack$<SEMICOLON>--screenshot-alpha=0.5$<SEMICOLON>--no-interpolation"
+            -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
+    set_tests_properties("shot-interp-off.${_name}" PROPERTIES LABELS "shot;interp" TIMEOUT 300)
 
     # HD mode with the placeholder pack of every game file: golden HD images, and every scene in all three modes.
     if(TARGET hdtool)
@@ -285,5 +332,5 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
         set_tests_properties("tour.scenes" PROPERTIES LABELS "shot;hd" TIMEOUT 900 FIXTURES_REQUIRED hd_pack_2x)
     endif()
     list(LENGTH _shot_recs _shot_count)
-    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+ and widescreen tests) are enabled")
+    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+, widescreen and interpolation tests) are enabled")
 endif()

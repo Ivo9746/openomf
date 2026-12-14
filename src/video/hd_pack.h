@@ -47,6 +47,10 @@ int hd_pack_configured_render_height(void);
 void hd_pack_configure_widescreen(bool widescreen);
 bool hd_pack_configured_widescreen(void);
 
+/** @brief OpenGL3-HD: draw objects between the last two ticks (snapshot interpolation). */
+void hd_pack_configure_interpolation(bool interpolation);
+bool hd_pack_configured_interpolation(void);
+
 /**
  * @brief Open a compiled pack: read and check atlas.tsv. Texture arrays are read later, on demand.
  * @return The pack, or NULL (logged) when the folder has no valid atlas.tsv.

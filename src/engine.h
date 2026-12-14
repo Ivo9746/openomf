@@ -40,6 +40,9 @@ typedef struct engine_init_flags {
     bool widescreen;                                 // --widescreen: widescreen arenas (OpenGL3-HD), over the setting
     int window_w;                                    // --window: window size over the setting, 0 = setting (tests)
     int window_h;
+    bool no_interpolation;  // --no-interpolation: draw the latest tick only (OpenGL3-HD), over the setting
+    float screenshot_alpha; // --screenshot-alpha: test captures drawn this far between two ticks, 1 = latest tick
+    int fps_limit;          // --fps-limit: frame rate limit over the setting, -1 = setting
 } engine_init_flags;
 
 int engine_init(const engine_init_flags *init_flags); // Init window, audiodevice, etc.

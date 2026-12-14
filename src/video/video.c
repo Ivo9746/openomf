@@ -300,6 +300,17 @@ void video_set_anchor_amount(video_anchor anchor, float amount) {
     }
 }
 
+bool video_hd_presentation(void) {
+    return current_renderer.hd_presentation;
+}
+
+uint64_t video_last_present(void) {
+    if(current_renderer.last_present != NULL) {
+        return current_renderer.last_present(current_renderer.ctx);
+    }
+    return 0;
+}
+
 void video_draw_remap(const surface *src_surface, int x, int y, int remap_offset, int remap_rounds,
                       unsigned int options) {
     irect dst = irect_create(x, y, src_surface->render_w, src_surface->render_h);

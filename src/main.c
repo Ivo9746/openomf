@@ -44,6 +44,8 @@ int main(int argc, char *argv[]) {
 
     memset(&init_flags, 0, sizeof(init_flags));
     init_flags.speed = -1;
+    init_flags.screenshot_alpha = 1.0f;
+    init_flags.fps_limit = -1;
 
 #if defined(USE_ARGTABLE)
     struct arg_lit *help = arg_lit0("h", "help", "print this help and exit");
@@ -93,6 +95,12 @@ int main(int argc, char *argv[]) {
     struct arg_lit *widescreen =
         arg_lit0(NULL, "widescreen", "OpenGL3-HD: widescreen arenas, whatever the setting says");
     struct arg_str *window = arg_str0(NULL, "window", "<w>x<h>", "Window size, whatever the settings say (tests)");
+    struct arg_lit *no_interpolation =
+        arg_lit0(NULL, "no-interpolation", "OpenGL3-HD: draw the latest tick only, whatever the setting says");
+    struct arg_dbl *screenshot_alpha = arg_dbl0(NULL, "screenshot-alpha", "<0..1>",
+                                                "Draw test captures this far between two ticks (tests, OpenGL3-HD)");
+    struct arg_int *fps_limit =
+        arg_int0(NULL, "fps-limit", "<fps>", "Frame rate limit, whatever the settings say; 0 = none (benchmarks)");
     struct arg_end *end = arg_end(30);
     void *argtable[] = {help,
                         vers,
@@ -124,6 +132,9 @@ int main(int argc, char *argv[]) {
                         hd_render_height,
                         widescreen,
                         window,
+                        no_interpolation,
+                        screenshot_alpha,
+                        fps_limit,
                         end};
     const char *progname = "openomf";
 
@@ -303,6 +314,21 @@ int main(int argc, char *argv[]) {
         }
         init_flags.window_w = ww;
         init_flags.window_h = wh;
+    }
+    init_flags.no_interpolation = no_interpolation->count > 0;
+    if(screenshot_alpha->count > 0) {
+        if(!(screenshot_alpha->dval[0] >= 0.0 && screenshot_alpha->dval[0] <= 1.0)) {
+            fprintf(stderr, "--screenshot-alpha must be from 0 to 1\n");
+            goto exit_0;
+        }
+        init_flags.screenshot_alpha = (float)screenshot_alpha->dval[0];
+    }
+    if(fps_limit->count > 0) {
+        if(fps_limit->ival[0] < 0 || fps_limit->ival[0] > 1000) {
+            fprintf(stderr, "--fps-limit must be from 0 to 1000\n");
+            goto exit_0;
+        }
+        init_flags.fps_limit = fps_limit->ival[0];
     }
 #endif // defined(USE_ARGTABLE)
 

@@ -8,6 +8,7 @@
 
 #include "utils/rect.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "video/enums.h"
 #include "video/surface.h"
@@ -135,6 +136,17 @@ void video_set_anchor(video_anchor anchor);
  * @param amount 0 = where the playfield is, 1 = at the edge
  */
 void video_set_anchor_amount(video_anchor anchor, float amount);
+
+/**
+ * @brief Whether the renderer wants the engine's HD presentation options, such as snapshot interpolation.
+ * @details True for OpenGL3-HD. The classic renderer draws every frame exactly as the original game.
+ */
+bool video_hd_presentation(void);
+
+/**
+ * @brief SDL performance counter at which the last frame was presented, or 0 if the renderer does not tell.
+ */
+uint64_t video_last_present(void);
 
 /**
  * @brief Render a sprite using palette remapping

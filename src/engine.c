@@ -7,6 +7,7 @@
 #include "game/game_player.h"
 #include "game/game_state.h"
 #include "game/gui/osd/osd.h"
+#include "game/presentation/interpolation.h"
 #include "game/presentation/presentation_trace.h"
 #include "game/presentation/render_snapshot.h"
 #include "game/protos/scene.h"
@@ -28,6 +29,7 @@
 #include "video/vga_state.h"
 #include "video/video.h"
 #include <SDL.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -39,6 +41,8 @@ static int start_timeout = 30;
 static int enable_screen_updates = 1;
 static int debug_palette_number = 0;
 static render_snapshot_buffer snapshots;
+static render_snapshot interpolated_snapshot; // too large for the stack
+static interp_stats interpolation_stats;
 
 int engine_init(const engine_init_flags *init_flags) {
     const settings *setting = settings_get();
@@ -50,7 +54,7 @@ int engine_init(const engine_init_flags *init_flags) {
     const int aspect = setting->video.aspect;
     const int fb_scale = setting->video.fb_scale;
     const int scaling_mode = setting->video.scaling_mode;
-    const int framerate_limit = setting->video.framerate_limit;
+    const int framerate_limit = init_flags->fps_limit >= 0 ? init_flags->fps_limit : setting->video.framerate_limit;
     const int frequency = setting->sound.sample_rate;
     const int resampler = setting->sound.music_resampler;
     const bool mono = setting->sound.music_mono;
@@ -86,6 +90,7 @@ int engine_init(const engine_init_flags *init_flags) {
     }
     hd_pack_configure(path_c(&hd_dir), setting->video.hd_art != 0, init_flags->hd_render_height);
     hd_pack_configure_widescreen(init_flags->widescreen || setting->video.widescreen != 0);
+    hd_pack_configure_interpolation(!init_flags->no_interpolation && setting->video.interpolation != 0);
 
     // Initialize everything.
     video_scan_renderers();
@@ -174,15 +179,26 @@ static void engine_snapshot_tick(game_state *gs) {
 }
 
 // Draws the game from the current snapshot. The caller may draw more on top, and must call video_render_finish().
-static void engine_render_game(game_state *gs) {
+// alpha is how far the time is between the last dynamic tick and the next one: with snapshot interpolation
+// (OpenGL3-HD) objects are drawn that far between the tick before and the last tick, 1 draws the last tick.
+// Returns whether the frame was interpolated.
+static bool engine_render_game(game_state *gs, float alpha) {
     const size_t allocations = omf_allocation_count();
     render_snapshot_buffer_refresh(&snapshots, gs);
     presentation_trace_add_allocations(omf_allocation_count() - allocations);
 
     const render_snapshot *snapshot = render_snapshot_buffer_current(&snapshots);
+    bool interpolated = false;
+    if(alpha < 1.0f && video_hd_presentation() && hd_pack_configured_interpolation()) {
+        const render_snapshot *previous = render_snapshot_buffer_previous(&snapshots);
+        interpolated = render_snapshot_can_interpolate(previous, snapshot);
+        render_snapshot_interpolate(previous, snapshot, alpha, &interpolated_snapshot, &interpolation_stats);
+        snapshot = &interpolated_snapshot;
+    }
     video_move_target(snapshot->shake_x, snapshot->shake_y);
     video_render_prepare(game_state_get_framebuffer_options(gs));
     game_state_render_snapshot(gs, snapshot);
+    return interpolated;
 }
 
 void save_screenshot(const irect *r, unsigned char *data, bool flip) {
@@ -238,7 +254,7 @@ static void engine_take_test_screenshots(game_state *gs, const engine_init_flags
         // Same sequence as a normal frame in engine_run()
         game_state_palette_transform(gs);
         vga_state_render();
-        engine_render_game(gs);
+        engine_render_game(gs, init_flags->screenshot_alpha);
         osd_render();
         console_render();
         video_schedule_screenshot(save_test_screenshot);
@@ -276,7 +292,7 @@ static void engine_scene_tour(game_state *gs, const engine_init_flags *init_flag
     video_clear_sprite_cache();
     game_state_palette_transform(gs);
     vga_state_render();
-    engine_render_game(gs);
+    engine_render_game(gs, 1.0f);
     osd_render();
     console_render();
     video_schedule_screenshot(save_test_screenshot);
@@ -290,25 +306,62 @@ static void engine_scene_tour(game_state *gs, const engine_init_flags *init_flag
     tour_step++;
 }
 
-// --benchmark: time between finished frames.
+// --benchmark: frame times, and the latency from keyboard input to the presented frame.
+//
+// Frame times are the times between presented frames (video_last_present()), or between finished frames when the
+// renderer does not report its presents. For the latency, the loop records when it polled input (SDL updates the
+// keyboard state there), when each dynamic tick ran (the tick reads the keyboard state), and when each frame was
+// presented and which tick it shows. engine_benchmark_report() then follows a key press made at many evenly spread
+// moments through that timeline. This is the latency inside the game: the time the OS takes to deliver the key and
+// the time the display takes to show the frame are not in it.
 #define BENCHMARK_MAX_FRAMES (1 << 18)
 #define BENCHMARK_WARMUP_FRAMES 60
-static float *benchmark_ms = NULL;
-static int benchmark_frames = 0;
-static uint64_t benchmark_last = 0;
+#define LATENCY_SAMPLES 100000
 
-static void engine_benchmark_frame(const engine_init_flags *init_flags) {
+typedef struct benchmark_frame {
+    uint64_t present;  // performance counter
+    uint32_t tick;     // newest dynamic tick in the frame, counted from 1
+    bool interpolated; // drawn between that tick and the one before
+} benchmark_frame;
+
+static benchmark_frame *bench_frames = NULL;
+static int bench_frame_count = 0;
+static uint64_t *bench_polls = NULL; // when input was polled
+static int bench_poll_count = 0;
+static uint64_t *bench_ticks = NULL; // bench_ticks[i]: when dynamic tick i + 1 started
+static uint32_t bench_tick_count = 0;
+
+static void engine_benchmark_poll(const engine_init_flags *init_flags) {
     if(!init_flags->benchmark) {
         return;
     }
-    const uint64_t now = SDL_GetPerformanceCounter();
-    if(benchmark_ms == NULL) {
-        benchmark_ms = omf_calloc(BENCHMARK_MAX_FRAMES, sizeof(float));
-    } else if(benchmark_frames < BENCHMARK_MAX_FRAMES) {
-        const double ms = (double)(now - benchmark_last) * 1000.0 / (double)SDL_GetPerformanceFrequency();
-        benchmark_ms[benchmark_frames++] = (float)ms;
+    if(bench_polls == NULL) {
+        bench_polls = omf_calloc(BENCHMARK_MAX_FRAMES, sizeof(uint64_t));
+        bench_ticks = omf_calloc(BENCHMARK_MAX_FRAMES, sizeof(uint64_t));
+        bench_frames = omf_calloc(BENCHMARK_MAX_FRAMES, sizeof(benchmark_frame));
     }
-    benchmark_last = now;
+    if(bench_poll_count < BENCHMARK_MAX_FRAMES) {
+        bench_polls[bench_poll_count++] = SDL_GetPerformanceCounter();
+    }
+}
+
+static void engine_benchmark_tick(const engine_init_flags *init_flags) {
+    if(init_flags->benchmark && bench_ticks != NULL && bench_tick_count < BENCHMARK_MAX_FRAMES) {
+        bench_ticks[bench_tick_count++] = SDL_GetPerformanceCounter();
+    }
+}
+
+static void engine_benchmark_frame(const engine_init_flags *init_flags, bool interpolated) {
+    if(!init_flags->benchmark || bench_frames == NULL || bench_frame_count >= BENCHMARK_MAX_FRAMES) {
+        return;
+    }
+    benchmark_frame *frame = &bench_frames[bench_frame_count++];
+    frame->present = video_last_present();
+    if(frame->present == 0) {
+        frame->present = SDL_GetPerformanceCounter();
+    }
+    frame->tick = bench_tick_count;
+    frame->interpolated = interpolated;
 }
 
 static int compare_floats(const void *a, const void *b) {
@@ -317,29 +370,156 @@ static int compare_floats(const void *a, const void *b) {
     return (fa > fb) - (fa < fb);
 }
 
-static void engine_benchmark_report(void) {
-    if(benchmark_ms == NULL) {
+static double perf_to_ms(uint64_t perf) {
+    return (double)perf * 1000.0 / (double)SDL_GetPerformanceFrequency();
+}
+
+typedef struct benchmark_stats {
+    double avg;
+    double median;
+    double p95;
+    double p99;
+    double max;
+    double stddev;
+} benchmark_stats;
+
+// Sorts values.
+static benchmark_stats get_stats(float *values, int n) {
+    benchmark_stats s;
+    double total = 0;
+    for(int i = 0; i < n; i++) {
+        total += values[i];
+    }
+    s.avg = total / n;
+    double square = 0;
+    for(int i = 0; i < n; i++) {
+        square += (values[i] - s.avg) * (values[i] - s.avg);
+    }
+    s.stddev = sqrt(square / n);
+    qsort(values, (size_t)n, sizeof(float), compare_floats);
+    s.median = values[n / 2];
+    s.p95 = values[(int)(n * 0.95)];
+    s.p99 = values[(int)(n * 0.99)];
+    s.max = values[n - 1];
+    return s;
+}
+
+static void benchmark_print(const char *line) {
+    log_info("%s", line);
+    printf("%s\n", line);
+}
+
+// Index of the first value at or after the given time, or n if there is none.
+static int first_at_or_after(const uint64_t *values, int n, uint64_t time) {
+    int lo = 0;
+    int hi = n;
+    while(lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if(values[mid] < time) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+// Index of the first frame that shows the given tick, or bench_frame_count if there is none.
+static int first_frame_with_tick(uint32_t tick) {
+    int lo = 0;
+    int hi = bench_frame_count;
+    while(lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if(bench_frames[mid].tick < tick) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+static void engine_benchmark_latency(void) {
+    if(bench_frame_count <= BENCHMARK_WARMUP_FRAMES + 1 || bench_poll_count < 2 || bench_tick_count < 2) {
         return;
     }
-    const int n = benchmark_frames - BENCHMARK_WARMUP_FRAMES;
-    if(n > 0) {
-        float *ms = benchmark_ms + BENCHMARK_WARMUP_FRAMES;
-        double total = 0;
-        for(int i = 0; i < n; i++) {
-            total += ms[i];
+    const uint64_t start = bench_frames[BENCHMARK_WARMUP_FRAMES].present;
+    const uint64_t end = bench_frames[bench_frame_count - 1].present;
+    float *to_tick = omf_calloc(LATENCY_SAMPLES, sizeof(float));
+    float *to_first = omf_calloc(LATENCY_SAMPLES, sizeof(float));
+    float *to_full = omf_calloc(LATENCY_SAMPLES, sizeof(float));
+    int n = 0;
+    for(int s = 0; s < LATENCY_SAMPLES && end > start; s++) {
+        const uint64_t press = start + (end - start) * (uint64_t)s / LATENCY_SAMPLES;
+        // The key reaches the keyboard state at the next poll, and the game at the next dynamic tick after that.
+        const int poll = first_at_or_after(bench_polls, bench_poll_count, press);
+        if(poll >= bench_poll_count) {
+            continue;
         }
-        qsort(ms, (size_t)n, sizeof(float), compare_floats);
-        const double avg = total / n;
+        const int tick = first_at_or_after(bench_ticks, (int)bench_tick_count, bench_polls[poll]);
+        if(tick >= (int)bench_tick_count) {
+            continue;
+        }
+        // The first frame with that tick shows the first change. An interpolated frame shows the tick fully only
+        // once it is drawn towards the next tick.
+        const uint32_t tick_number = (uint32_t)tick + 1;
+        const int first = first_frame_with_tick(tick_number);
+        int full = first;
+        while(full < bench_frame_count && bench_frames[full].tick == tick_number && bench_frames[full].interpolated) {
+            full++;
+        }
+        if(full >= bench_frame_count) {
+            continue;
+        }
+        to_tick[n] = (float)perf_to_ms(bench_ticks[tick] - press);
+        to_first[n] = (float)perf_to_ms(bench_frames[first].present - press);
+        to_full[n] = (float)perf_to_ms(bench_frames[full].present - press);
+        n++;
+    }
+    if(n > 0) {
+        const char *names[] = {"key to dynamic tick", "key to first change on screen", "key to full change on screen"};
+        float *values[] = {to_tick, to_first, to_full};
+        for(int i = 0; i < 3; i++) {
+            const benchmark_stats s = get_stats(values[i], n);
+            char line[256];
+            snprintf(line, sizeof(line),
+                     "Latency, %s: avg %.2f ms, median %.2f ms, 95%% %.2f ms, 99%% %.2f ms, max %.2f ms", names[i],
+                     s.avg, s.median, s.p95, s.p99, s.max);
+            benchmark_print(line);
+        }
+    }
+    omf_free(to_tick);
+    omf_free(to_first);
+    omf_free(to_full);
+}
+
+static void engine_benchmark_report(void) {
+    if(bench_frames == NULL) {
+        return;
+    }
+    const int n = bench_frame_count - BENCHMARK_WARMUP_FRAMES - 1;
+    if(n > 0) {
+        float *ms = omf_calloc(n, sizeof(float));
+        for(int i = 0; i < n; i++) {
+            const benchmark_frame *frame = &bench_frames[BENCHMARK_WARMUP_FRAMES + i];
+            ms[i] = (float)perf_to_ms(frame[1].present - frame[0].present);
+        }
+        const benchmark_stats s = get_stats(ms, n);
         char line[256];
         snprintf(line, sizeof(line),
                  "Benchmark: %d frames, %.1f FPS, frame time avg %.2f ms, median %.2f ms, 95%% %.2f ms, 99%% %.2f ms, "
-                 "max %.2f ms",
-                 n, 1000.0 / avg, avg, ms[n / 2], ms[(int)(n * 0.95)], ms[(int)(n * 0.99)], ms[n - 1]);
-        log_info("%s", line);
-        printf("%s\n", line);
+                 "max %.2f ms, std dev %.3f ms",
+                 n, 1000.0 / s.avg, s.avg, s.median, s.p95, s.p99, s.max, s.stddev);
+        benchmark_print(line);
+        omf_free(ms);
+        engine_benchmark_latency();
     }
-    omf_free(benchmark_ms);
-    benchmark_frames = 0;
+    omf_free(bench_frames);
+    omf_free(bench_polls);
+    omf_free(bench_ticks);
+    bench_frame_count = 0;
+    bench_poll_count = 0;
+    bench_tick_count = 0;
 }
 
 void save_palette_shot(void) {
@@ -403,11 +583,17 @@ void engine_run(const engine_init_flags *init_flags) {
 
     // Game loop
     uint64_t frame_start = time_ms(); // Set game tick timer
+    // Wall time for the tick scheduler is counted with the performance counter, in whole ms; the rest is carried to
+    // the next frame, so that no time is lost, and it gives the fraction of a ms for snapshot interpolation.
+    const uint64_t perf_per_ms = SDL_GetPerformanceFrequency() >= 1000 ? SDL_GetPerformanceFrequency() / 1000 : 1;
+    uint64_t perf_last = SDL_GetPerformanceCounter();
+    uint64_t perf_carry = 0;
     int dynamic_wait = 0;
     int static_wait = 0;
     while(run && game_state_is_running(gs)) {
         // Handle events
         bool check_fs;
+        engine_benchmark_poll(init_flags);
         while(SDL_PollEvent(&e)) {
             // Handle other events
             switch(e.type) {
@@ -527,7 +713,11 @@ void engine_run(const engine_init_flags *init_flags) {
         }
 
         // Render scene
-        uint64_t frame_dt = time_ms() - frame_start;
+        const uint64_t perf_now = SDL_GetPerformanceCounter();
+        perf_carry += perf_now - perf_last;
+        perf_last = perf_now;
+        uint64_t frame_dt = perf_carry / perf_per_ms;
+        perf_carry -= frame_dt * perf_per_ms;
         frame_start = time_ms();
         if(gs->visual_debugger) {
             dynamic_wait = 0;
@@ -579,6 +769,7 @@ void engine_run(const engine_init_flags *init_flags) {
             // with the actual gameplay stuff.
             has_dynamic = dynamic_wait >= dyntick_ms;
             if(has_dynamic) {
+                engine_benchmark_tick(init_flags);
                 game_state_dynamic_tick(gs, false);
                 // check if we need to replace the game state
                 engine_check_and_replace_game_state(&gs);
@@ -603,14 +794,21 @@ void engine_run(const engine_init_flags *init_flags) {
 
         // Do the actual video rendering jobs
         if(enable_screen_updates) {
-            engine_render_game(gs);
+            // How far the time is towards the next dynamic tick. Not while stepping with the visual debugger, or in
+            // the scene tour, which draws exactly one tick per frame.
+            float alpha = 1.0f;
+            if(!gs->visual_debugger && init_flags->scene_tour_ticks == 0) {
+                const double wait_ms = dynamic_wait + (double)perf_carry / (double)perf_per_ms;
+                alpha = clampf((float)(wait_ms / game_state_ms_per_dyntick(gs)), 0.0f, 1.0f);
+            }
+            const bool interpolated = engine_render_game(gs, alpha);
             if(gs->debugger_render) {
                 game_state_debug(gs);
             }
             osd_render();
             console_render();
             video_render_finish();
-            engine_benchmark_frame(init_flags);
+            engine_benchmark_frame(init_flags, interpolated);
         } else {
             // If screen updates are disabled, then wait
             time_sleep_ms(1);
@@ -621,6 +819,13 @@ void engine_run(const engine_init_flags *init_flags) {
     game_state_free(gs);
     omf_free(gs);
     engine_benchmark_report();
+    if(interpolation_stats.frames > 0) {
+        log_info("Interpolation: %llu frames drawn between two ticks; %llu objects moved, %llu new, %llu jumped "
+                 "more than %d units; %llu frames drawn as the last tick (scene change, rewind)",
+                 (unsigned long long)interpolation_stats.frames, (unsigned long long)interpolation_stats.moved,
+                 (unsigned long long)interpolation_stats.new_objects, (unsigned long long)interpolation_stats.teleports,
+                 INTERP_TELEPORT_UNITS, (unsigned long long)interpolation_stats.reset_frames);
+    }
 
     log_info(" --- END GAME LOG ---");
 }

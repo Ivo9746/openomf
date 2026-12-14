@@ -81,7 +81,7 @@ The scale is configurable: packs can ship 4×, 6× and 8× tiers, and the render
 - Positions, shadows, shake, parallax and HUD values are interpolated between `prev` and `curr` snapshots, paired by `object_id`. Objects that are new or have teleported (distance > threshold, or the `e` tag) snap instead.
 - Sprite frames always show `curr` (doc 05 §6). Artist in-between sub-frames are optional and keyed by `alpha`.
 - Rendering runs at the display refresh rate (60/120/144/…), with vsync or a frame limiter. The simulation keeps using `engine.c` timing.
-- **Input latency:** rendering `curr` interpolated toward the future isn't possible; interpolating between `prev` and `curr` adds up to one tick (≈ 28 ms) of visual latency. Offer an "interpolation off" option for competitive players.
+- **Input latency:** rendering `curr` interpolated toward the future isn't possible; interpolating between `prev` and `curr` adds up to one tick (≈ 28 ms) of visual latency. Offer an "interpolation off" option for competitive players. *(Phase 6, [doc 16](16-phase6-results.md): positions are interpolated; shake and HUD values are not, and the jump limit is 32 units.)*
 
 ## 6. Performance & memory plan
 

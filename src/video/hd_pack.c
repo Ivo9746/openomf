@@ -61,6 +61,16 @@ bool hd_pack_configured_widescreen(void) {
     return configured_widescreen;
 }
 
+static bool configured_interpolation = false;
+
+void hd_pack_configure_interpolation(bool interpolation) {
+    configured_interpolation = interpolation;
+}
+
+bool hd_pack_configured_interpolation(void) {
+    return configured_interpolation;
+}
+
 // Split off the next tab-separated field of a line. Returns NULL when the line has no more fields.
 static char *next_field(char **cursor) {
     char *start = *cursor;

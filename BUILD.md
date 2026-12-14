@@ -120,6 +120,9 @@ When the original game data is available (`-DOMF_TEST_ASSETS=/path/to/openomf-as
 - `shot-wide.<NAME>` (labels `shot` and `wide`, only with Mesa): OpenGL3-HD without a pack, with `--widescreen
   --window=640x360` (16:9), against `rectests/screenshots-wide/<NAME>/`. `tour.scenes` also runs the scene tour in
   widescreen against `rectests/screenshots-wide/tour/`. See `docs/hd-remaster/15-phase5-results.md`.
+- `shot-interp.<NAME>` (labels `shot` and `interp`, only with Mesa): OpenGL3-HD without a pack, each capture drawn halfway
+  between two ticks (`--screenshot-alpha=0.5`), against `rectests/screenshots-interp/<NAME>/`. `shot-interp-off.AIR-HIT`
+  checks that `--no-interpolation` gives the Original images. See `docs/hd-remaster/16-phase6-results.md`.
 
 The screenshot tests need Mesa's software rasterizer (llvmpipe), so the images do not depend on the GPU or
 its driver. The test refuses to compare when the log shows any other GL renderer.

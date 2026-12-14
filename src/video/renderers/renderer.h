@@ -3,6 +3,7 @@
 
 #include "utils/rect.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "video/enums.h"
 #include "video/surface.h"
@@ -68,6 +69,10 @@ typedef void (*clear_sprite_cache_fn)(void *ctx);
 typedef void (*draw_background_fn)(void *ctx, const surface *src_surface);
 typedef void (*set_anchor_fn)(void *ctx, video_anchor anchor, float amount);
 
+// Smooth presentation, optional (NULL): SDL performance counter at which the last frame was handed to the window
+// system, for the frame time and latency measurements of --benchmark.
+typedef uint64_t (*last_present_fn)(void *ctx);
+
 struct renderer {
     get_availability_fn get_availability;
     get_description_fn get_description;
@@ -98,6 +103,9 @@ struct renderer {
 
     draw_background_fn draw_background;
     set_anchor_fn set_anchor;
+    last_present_fn last_present;
+
+    bool hd_presentation; ///< Wants the engine's HD presentation options (snapshot interpolation)
 
     void *ctx;
 };
