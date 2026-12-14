@@ -58,6 +58,8 @@ OMF 2097 was released as freeware in 1999. OpenOMF doesn't ship the data in the 
 
 ## 4. Critical defect: HD sprites change hit detection
 
+*Fixed in Phase 2 (doc 12): replacement art is only drawn; collision and size use the original image.*
+
 `resources/animation.c:58-62`: when a mod sprite is found, the runtime `sprite` is built **from the mod image** (`sprite_create(tmp_sprite, sp, i)`), and only `render_w/h` and `pos` are reset to the originals. As a result:
 
 - `sprite_get_size()` → `object_get_size()` returns the **HD** width and height, which `intersect.c` uses for bounds and pixel lookup.

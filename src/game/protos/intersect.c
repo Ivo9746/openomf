@@ -128,7 +128,7 @@ int intersect(const object *obj, const object *target, vec2i *point, bool is_har
         }
 
         // Get hitpixel
-        surface *sfc = target_sprite->data;
+        const surface *sfc = sprite_get_collision_surface(target_sprite);
         int hitpoint = (ycoord * sfc->w) + xcoord;
         if(target_dir == OBJECT_FACE_LEFT) {
             hitpoint = (ycoord * sfc->w) + (sfc->w - xcoord);

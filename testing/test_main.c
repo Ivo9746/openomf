@@ -32,6 +32,7 @@ int sound_tracker_suite_init(void);
 int sound_tracker_suite_free(void);
 void log_channel_test_suite(CU_pSuite suite);
 void presentation_test_suite(CU_pSuite suite);
+void sprite_replacement_test_suite(CU_pSuite suite);
 
 int main(int argc, char **argv) {
     CU_pSuite suite = NULL;
@@ -47,6 +48,12 @@ int main(int argc, char **argv) {
         goto end;
     }
     presentation_test_suite(presentation_suite);
+
+    CU_pSuite sprite_replacement_suite = CU_add_suite("Sprite replacement", NULL, NULL);
+    if(sprite_replacement_suite == NULL) {
+        goto end;
+    }
+    sprite_replacement_test_suite(sprite_replacement_suite);
 
     CU_pSuite str_suite = CU_add_suite("String", NULL, NULL);
     if(str_suite == NULL) {

@@ -21,6 +21,7 @@
 | 09 | [Roadmap, dependencies, technical debt & risks](09-roadmap-and-risks.md) | Roadmap, risk register, technical debt |
 | 10 | [Phase 0 results](10-phase0-results.md) | Test baseline: state traces, soak tests, golden screenshots, CI |
 | 11 | [Phase 1 results](11-phase1-results.md) | Render snapshot, classic renderer from the snapshot, presentation events |
+| 12 | [Phase 2 results](12-phase2-results.md) | Collision separated from displayed art, 4× placeholder HD pack test |
 
 ---
 

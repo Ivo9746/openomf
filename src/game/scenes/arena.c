@@ -1911,6 +1911,9 @@ int arena_create(scene *scene) {
             for(int spr_no = 0; spr_no < spr_count; spr_no++) {
                 sprite *sprite = animation_get_sprite(&scrap->ani, spr_no);
                 surface_perform_remap(sprite->data, remap_table, p * 48);
+                if(sprite->collision != NULL) {
+                    surface_perform_remap(sprite->collision, remap_table, p * 48);
+                }
             }
         }
     }

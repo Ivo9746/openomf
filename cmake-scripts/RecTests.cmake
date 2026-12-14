@@ -44,6 +44,19 @@ foreach(_line ${_rec_desc_lines})
     endif()
 endforeach()
 
+# Each REC also runs as "rec-hd.<NAME>" with a placeholder HD sprite pack installed as a mod: every HAR and arena
+# frame replaced by a 4x copy with a border (tools/hdplaceholder). Replacement art is only drawn, never used for
+# collision, so these runs must match the same goldens.
+set(_hd_pack_tests OFF)
+if(USE_LIBPNG AND USE_ZIP)
+    set(_hd_pack_tests ON)
+    add_executable(hdplaceholder tools/hdplaceholder/main.c)
+    target_link_libraries(hdplaceholder PRIVATE ${CORELIBS} openomf::zip openomf::SDL2main)
+    set(_hd_pack "${CMAKE_BINARY_DIR}/hd-placeholder-4x-$<CONFIG>.zip")
+    add_test(NAME "hdpack.build" COMMAND hdplaceholder "${_omf_resources}" "${_hd_pack}" 4)
+    set_tests_properties("hdpack.build" PROPERTIES LABELS "rec-hd" FIXTURES_SETUP hdpack TIMEOUT 600)
+endif()
+
 file(GLOB _rec_files LIST_DIRECTORIES OFF CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/rectests/*.REC")
 set(_rec_count 0)
 foreach(_rec ${_rec_files})
@@ -70,6 +83,21 @@ foreach(_rec ${_rec_files})
             "-DEXPECT_FAIL=${_expect_fail}"
             -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunRecTest.cmake")
     set_tests_properties("rec.${_rec_name}" PROPERTIES LABELS "rec" TIMEOUT 300)
+    if(_hd_pack_tests AND NOT _expect_fail)
+        add_test(NAME "rec-hd.${_rec_name}"
+            COMMAND ${CMAKE_COMMAND}
+                "-DOPENOMF=$<TARGET_FILE:openomf>"
+                "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                "-DREC=${_rec}"
+                "-DDESCRIPTION=${_desc}"
+                "-DGOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_rec_name}.trace"
+                "-DPRESENTATION_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/presentation/${_rec_name}.events"
+                "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/hd.${_rec_name}"
+                "-DEXPECT_FAIL=OFF"
+                "-DMOD_PACK=${_hd_pack}"
+                -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunRecTest.cmake")
+        set_tests_properties("rec-hd.${_rec_name}" PROPERTIES LABELS "rec-hd" TIMEOUT 300 FIXTURES_REQUIRED hdpack)
+    endif()
     math(EXPR _rec_count "${_rec_count} + 1")
 endforeach()
 

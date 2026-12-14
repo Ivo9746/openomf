@@ -85,5 +85,7 @@ Three deliberate faults, each built and run against the REC and screenshot tests
 - **Windows refused to start processes for a few minutes during one test run.** 93 test runs failed with
   "Joystick initialization failed: The message box encountered an error" (SDL could not even show the error box),
   and at the same moment `vcvarsall.bat` failed with 0xC0000142. The controller backends were already off
-  (`NoControllers.cmake`). Repeating the same runs passed. The cause is not known; another session was
-  investigating a startup crash on the same machine at that time.
+  (`NoControllers.cmake`). Repeating the same runs passed. Most likely cause, found later: another session on
+  the same machine was starting the game 20 times in parallel under a debugger at that moment, and together with
+  these 12-16 parallel runs that used up the window resources of the Windows logon session. The tests now run with
+  at most 8 in parallel on this machine.

@@ -97,6 +97,9 @@ When the original game data is available (`-DOMF_TEST_ASSETS=/path/to/openomf-as
   with `rectests/presentation/<NAME>.events`, and fails if building or drawing a frame allocated memory.
 - `soak.demo`: plays seeded AI-vs-AI demo matches (`--demo-soak`) twice; both runs must produce the same
   trace, and it must match `rectests/traces/soak-demo-<n>.trace`.
+- `rec-hd.<NAME>`: the same REC with a placeholder HD sprite pack installed as a mod (built by the test
+  `hdpack.build` with `tools/hdplaceholder`: every HAR and arena frame replaced by a 4x copy with a border). Replacement
+  art is only drawn, never used for collision, so it must match the same goldens.
 - `soak.<har>`: the same, with player 1 fixed to one HAR against all 11 (`--demo-soak-har`); together the 11 tests
   cover all 121 pairings. These goldens keep every 50th tick plus an MD5 over all ticks of each match.
 - `shot.<NAME>` (only with Mesa, see below): plays a REC through the OpenGL3 renderer, captures the screen
@@ -116,6 +119,7 @@ its driver. The test refuses to compare when the log shows any other GL renderer
 $ ctest -C Debug -j 8 --output-on-failure      # everything
 $ ctest -C Debug -L rec                         # REC replays only
 $ ctest -C Debug -L shot                        # golden screenshots only
+$ ctest -C Debug -L rec-hd                      # REC replays with the placeholder HD pack
 ```
 
 When a screenshot differs, the test prints the number of differing pixels and their region, and writes

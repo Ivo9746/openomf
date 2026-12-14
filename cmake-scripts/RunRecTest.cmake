@@ -2,6 +2,8 @@
 #   cmake -DOPENOMF=<exe> -DRESOURCE_DIR=<dir> -DREC=<file.REC> -DDESCRIPTION=<text> -DGOLDEN=<file.trace>
 #         -DPRESENTATION_GOLDEN=<file.events> -DWORK_DIR=<dir> -DEXPECT_FAIL=<ON|OFF> -P RunRecTest.cmake
 # Set the environment variable OMF_UPDATE_GOLDENS=1 to (re)write the golden trace instead of comparing.
+# With -DMOD_PACK=<zip>, that mod is installed first (the HD placeholder pack). Its art may only change what is drawn,
+# so the run must still match the same goldens, which are then never rewritten.
 
 foreach(_var OPENOMF RESOURCE_DIR REC GOLDEN PRESENTATION_GOLDEN WORK_DIR)
     if(NOT DEFINED ${_var})
@@ -12,6 +14,15 @@ endforeach()
 # Isolated state/config folders so tests never touch the user's own settings or saves.
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}/state" "${WORK_DIR}/config")
+set(_log_level WARN)
+if(DEFINED MOD_PACK)
+    if(NOT EXISTS "${MOD_PACK}")
+        message(FATAL_ERROR "Mod pack ${MOD_PACK} does not exist")
+    endif()
+    file(MAKE_DIRECTORY "${WORK_DIR}/state/mods")
+    file(COPY "${MOD_PACK}" DESTINATION "${WORK_DIR}/state/mods")
+    set(_log_level INFO) # to check below that the pack's sprites were used
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/NoControllers.cmake")
 set(ENV{OPENOMF_RESOURCE_PATH} "${RESOURCE_DIR}")
 set(ENV{OPENOMF_STATE_PATH} "${WORK_DIR}/state")
@@ -20,7 +31,7 @@ set(ENV{OPENOMF_CONFIG_PATH} "${WORK_DIR}/config")
 set(_trace "${WORK_DIR}/state.trace")
 set(_events "${WORK_DIR}/presentation.events")
 execute_process(
-    COMMAND "${OPENOMF}" --force-audio-backend=NULL --force-renderer=NULL --log-level=WARN --warp --seed=1
+    COMMAND "${OPENOMF}" --force-audio-backend=NULL --force-renderer=NULL --log-level=${_log_level} --warp --seed=1
             --state-trace "${_trace}" --presentation-trace "${_events}" --play "${REC}" --play-description "${DESCRIPTION}"
     WORKING_DIRECTORY "${WORK_DIR}"
     RESULT_VARIABLE _result
@@ -37,11 +48,25 @@ if(EXPECT_FAIL)
 endif()
 
 if(NOT _result EQUAL 0 OR NOT _assert_pos EQUAL -1)
-    message(FATAL_ERROR "REC test failed (exit code ${_result}): ${REC}\n${DESCRIPTION}\n${_output}")
+    set(_failures "")
+    if(EXISTS "${WORK_DIR}/state/openomf.log")
+        file(STRINGS "${WORK_DIR}/state/openomf.log" _failures REGEX "RECTEST")
+        list(JOIN _failures "\n" _failures)
+    endif()
+    message(FATAL_ERROR "REC test failed (exit code ${_result}): ${REC}\n${DESCRIPTION}\n${_failures}\n${_output}")
 endif()
 
 if(NOT EXISTS "${_trace}")
     message(FATAL_ERROR "No state trace was written for ${REC}")
+endif()
+
+if(DEFINED MOD_PACK)
+    file(STRINGS "${WORK_DIR}/state/openomf.log" _replaced REGEX "got sprite (fighters|scenes)/")
+    list(LENGTH _replaced _replaced_count)
+    if(_replaced_count EQUAL 0)
+        message(FATAL_ERROR "The game did not use any sprite from ${MOD_PACK}; see ${WORK_DIR}/state/openomf.log")
+    endif()
+    message(STATUS "${_replaced_count} sprites came from ${MOD_PACK}")
 endif()
 
 # What the renderer receives: hits, blocks, landings, HUD values. Building and drawing it must not allocate memory.
@@ -51,7 +76,7 @@ if(NOT _actual_events MATCHES "# allocations 0\n$")
     message(FATAL_ERROR "Drawing allocated memory, or the presentation trace is incomplete: '${_allocations}' in ${_events}")
 endif()
 
-if("$ENV{OMF_UPDATE_GOLDENS}" STREQUAL "1")
+if("$ENV{OMF_UPDATE_GOLDENS}" STREQUAL "1" AND NOT DEFINED MOD_PACK)
     get_filename_component(_presentation_dir "${PRESENTATION_GOLDEN}" DIRECTORY)
     file(MAKE_DIRECTORY "${_presentation_dir}")
     file(WRITE "${PRESENTATION_GOLDEN}" "${_actual_events}")

@@ -2141,6 +2141,9 @@ void har_tick(object *obj) {
         if(hashmap_get_int(h->trail_cache, obj->cur_sprite_id, (void **)&anim, NULL)) {
             sprite *nsp = sprite_copy(cur_sprite);
             surface_flatten_to_mask(nsp->data, 1);
+            if(nsp->collision != NULL) {
+                surface_flatten_to_mask(nsp->collision, 1);
+            }
             // this allocates a animation object that we don't want, as the contents get copied into the hashmap
             anim = create_animation_from_single(nsp, obj->cur_animation->start_pos);
             hashmap_put_int(h->trail_cache, obj->cur_sprite_id, anim, sizeof(animation));

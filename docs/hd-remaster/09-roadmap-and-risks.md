@@ -24,7 +24,7 @@ Each phase ends with an **exit gate**. A phase isn't started until the previous 
 ### Phase 2: Decouple collision from displayed art
 - Original surface always used for `intersect.c` and `object_get_size`; mod/HD textures stored separately.
 - Gameplay mods (ini/hitcoords) keep their behaviour; *visual* sprite replacements stop affecting gameplay.
-- **Exit gate:** REC suite passes **with a 4× placeholder HD pack loaded**; hash traces identical with and without the pack.
+- **Exit gate:** REC suite passes **with a 4× placeholder HD pack loaded**; hash traces identical with and without the pack. *(Done: see doc 12.)*
 - *Note:* this changes upstream mod behaviour (HD sprite mods currently alter hitboxes). Discuss with upstream if contributing back.
 
 ### Phase 3: Frame identity, exporter, HD pack format, placeholder pack

@@ -46,22 +46,17 @@ void animation_create(animation_source type, str *name, animation *ani, array *s
         if(src_sprite->missing) {
             // read the right index from the sprite table
             tmp_sprite = omf_calloc(1, sizeof(sprite));
-            sprite_create_reference(tmp_sprite, (void *)src_sprite, i,
-                                    ((sprite *)array_get(sprites, src_sprite->index))->data);
+            sprite_create_reference(tmp_sprite, (void *)src_sprite, i, (sprite *)array_get(sprites, src_sprite->index));
             sprite_reference spr;
             spr.sprite = tmp_sprite;
             vector_append(&ani->sprites, &spr);
         } else {
             tmp_sprite = omf_calloc(1, sizeof(sprite));
+            sprite_create(tmp_sprite, (void *)src_sprite, i);
+            // A replacement image from a mod is only drawn. Collision keeps using the original image.
             sd_sprite *sp;
-            // TODO check the mod overrides for a replacement sprite
             if(modmanager_get_sprite(type, name, ani->id, i, &sp)) {
-                sprite_create(tmp_sprite, (void *)sp, i);
-                tmp_sprite->data->render_w = src_sprite->width;
-                tmp_sprite->data->render_h = src_sprite->height;
-                tmp_sprite->pos = src_sprite->pos;
-            } else {
-                sprite_create(tmp_sprite, (void *)src_sprite, i);
+                sprite_set_replacement(tmp_sprite, (void *)sp);
             }
             sprite_reference spr;
             spr.sprite = tmp_sprite;
