@@ -1,9 +1,11 @@
 # Golden screenshot test for the classic renderer. Invoked by CTest through RecTests.cmake:
 #   cmake -DOPENOMF=<exe> -DIMGDIFF=<exe> -DRESOURCE_DIR=<dir> -DREC=<file.REC> -DTICKS=<t1;t2;...>
-#         -DGOLDEN_DIR=<dir> -DTRACE_GOLDEN=<file.trace> -DWORK_DIR=<dir> [-DMESA_DIR=<dir>] -P RunScreenshotTest.cmake
+#         -DGOLDEN_DIR=<dir> -DTRACE_GOLDEN=<file.trace> -DWORK_DIR=<dir> [-DMESA_DIR=<dir>]
+#         [-DRENDERER=<name>] [-DGAME_ARGS=<arg;arg>] -P RunScreenshotTest.cmake
 # Plays the REC through the OpenGL3 renderer on Mesa llvmpipe (software rendering, so results do not depend on
 # the GPU or its driver), captures the screen right after each tick in TICKS and compares the pixels with
 # GOLDEN_DIR/rec0-tick<NNNNN>.png. The simulation trace must still match the REC's golden trace.
+# RENDERER (default OpenGL3) and GAME_ARGS run another renderer against the same or other golden images.
 # Set OMF_UPDATE_GOLDENS=1 to (re)write the golden images instead of comparing.
 
 foreach(_var OPENOMF IMGDIFF RESOURCE_DIR REC TICKS GOLDEN_DIR TRACE_GOLDEN WORK_DIR)
@@ -30,13 +32,16 @@ set(ENV{OPENOMF_CONFIG_PATH} "${WORK_DIR}/config")
 set(ENV{GALLIUM_DRIVER} "llvmpipe")
 set(ENV{LIBGL_ALWAYS_SOFTWARE} "1")
 
-set(_shot_args "")
+if(NOT DEFINED RENDERER OR RENDERER STREQUAL "")
+    set(RENDERER "OpenGL3")
+endif()
+set(_shot_args ${GAME_ARGS})
 foreach(_tick ${TICKS})
     list(APPEND _shot_args "--screenshot-at=${_tick}")
 endforeach()
 
 execute_process(
-    COMMAND "${_exe}" --force-audio-backend=NULL --force-renderer=OpenGL3 --log-level=INFO --warp --seed=1
+    COMMAND "${_exe}" --force-audio-backend=NULL --force-renderer=${RENDERER} --log-level=INFO --warp --seed=1
             --screenshot-dir "${WORK_DIR}/shots" ${_shot_args} --state-trace "${WORK_DIR}/state.trace"
             --play "${REC}"
     WORKING_DIRECTORY "${WORK_DIR}"
@@ -70,7 +75,7 @@ if(EXISTS "${TRACE_GOLDEN}")
     if(NOT _actual STREQUAL _expected)
         include("${CMAKE_CURRENT_LIST_DIR}/TraceDiff.cmake")
         first_trace_difference("${_expected}" "${_actual}" _first)
-        message(FATAL_ERROR "Simulation trace with the OpenGL3 renderer differs from ${TRACE_GOLDEN}\n"
+        message(FATAL_ERROR "Simulation trace with the ${RENDERER} renderer differs from ${TRACE_GOLDEN}\n"
                             "First difference at ${_first}")
     endif()
 endif()
@@ -106,7 +111,7 @@ foreach(_tick ${TICKS})
 endforeach()
 
 if(NOT _failures STREQUAL "")
-    message(FATAL_ERROR "Classic renderer output differs from the golden images (${_gl_renderer}):\n${_failures}"
+    message(FATAL_ERROR "${RENDERER} output differs from the golden images (${_gl_renderer}):\n${_failures}"
                         "Captures are in ${WORK_DIR}/shots")
 endif()
 if("$ENV{OMF_UPDATE_GOLDENS}" STREQUAL "1")

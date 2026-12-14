@@ -1,0 +1,959 @@
+/**
+ * @file gl3_hd_renderer.c
+ * @brief HD renderer ("OpenGL3-HD").
+ *
+ * Every frame is drawn twice from the same draw calls:
+ *
+ * 1. The classic pipeline, unchanged: indexed sprites into the paletted framebuffer at 320x200 (times fb_scale),
+ *    resolved through the palette (rgba.frag) into the "classic" image. hd_plain.frag also resolves the same
+ *    framebuffer with the live palette only, into the "plain" image.
+ * 2. The HD layer at output resolution: one instanced quad per sprite, in drawing order (hd_sprite.*). A sprite
+ *    with HD art in the pack writes its premultiplied art; pilot colours come from the colormask and the palette,
+ *    flashes, fades and remaps from comparing the live palette with the base palette at the original pixel. A
+ *    sprite without HD art cuts a hole (alpha 0) in the layer. Shadows, translucent and additive sprites are not
+ *    drawn here: they changed the classic image only.
+ * 3. hd_post.frag: where the HD layer is empty the classic pixel is shown as it is, so without HD art the result
+ *    is the Original image. Elsewhere the HD colour gets the change that framebuffer effects made to the classic
+ *    pixel (classic versus plain).
+ *
+ * The simulation is never touched: HD art is looked up by the fingerprint of the original image being drawn.
+ */
+
+#include "video/renderers/opengl3/gl3_hd_renderer.h"
+#include "video/renderers/common.h"
+#include "video/renderers/opengl3/sdl_window.h"
+
+#include "video/renderers/opengl3/helpers/bindings.h"
+#include "video/renderers/opengl3/helpers/object_array.h"
+#include "video/renderers/opengl3/helpers/palette.h"
+#include "video/renderers/opengl3/helpers/remaps.h"
+#include "video/renderers/opengl3/helpers/render_target.h"
+#include "video/renderers/opengl3/helpers/shaders.h"
+#include "video/renderers/opengl3/helpers/texture_atlas.h"
+#include "video/renderers/opengl3/helpers/vao.h"
+#include "video/renderers/opengl3/helpers/vbo.h"
+
+#include "resources/frame_key.h"
+#include "utils/allocator.h"
+#include "utils/hashmap.h"
+#include "utils/log.h"
+#include "utils/miscmath.h"
+#include "video/enums.h"
+#include "video/hd_pack.h"
+#include "video/vga_state.h"
+
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+
+#define TEX_UNIT_ATLAS 0
+#define TEX_UNIT_FBO 1
+#define TEX_UNIT_CLASSIC 2
+#define TEX_UNIT_REMAPS 3
+#define TEX_UNIT_PALETTE 4
+#define TEX_UNIT_BASE_PALETTE 5
+#define TEX_UNIT_PLAIN 6
+#define TEX_UNIT_HD_LAYER 7
+#define TEX_UNIT_HD_ALBEDO 8
+#define TEX_UNIT_HD_MASK 9
+#define NATIVE_W 320
+#define NATIVE_H 200
+
+#define MAX_INSTANCES 2048 // same as the classic object array
+#define MAX_RUNS 512
+#define HD_TEXTURE_IDLE_FRAMES 600 // free HD texture arrays unused for this many frames
+#define GUID_CACHE_LIMIT 65536
+#define HD_MAX_MIP_LEVEL 1 // the pack's 2-texel gutter keeps mip level 1 clean
+
+typedef struct hd_instance {
+    GLfloat dst[4];   // destination rectangle in 320x200 units
+    GLfloat hd[4];    // HD art rectangle in texels; width 0 = no HD art
+    GLint src[4];     // original image rectangle in the index atlas
+    GLint params[4];  // layer, flip mode | has colormask << 2, transparent index, options
+    GLint pal[4];     // palette offset, palette limit, remap row, opacity
+} hd_instance;
+
+typedef struct hd_run {
+    int start;
+    int count;
+    int file; // texture array the run's HD sprites use; -1 = original sprites only
+} hd_run;
+
+typedef struct hd_texture {
+    GLuint albedo;
+    GLuint mask;
+    int size;
+    int layers;
+    uint64_t last_used;
+    bool failed; // could not be read: its frames are drawn from the original sprites
+} hd_texture;
+
+typedef struct gl3_hd_context {
+    SDL_Window *window;
+    SDL_GLContext *gl_context;
+    texture_atlas *atlas;
+    object_array *objects;
+    gl_palette *palette;
+    gl_palette *base_palette;
+    render_target *paletted_target;
+    render_target *classic_target;
+    render_target *plain_target;
+    render_target *hd_target;
+    int hd_w;
+    int hd_h;
+    remaps *remaps;
+
+    GLuint instance_vbo;
+    GLuint instance_vao;
+    hd_instance instances[MAX_INSTANCES];
+    int instance_count;
+    hd_run runs[MAX_RUNS];
+    int run_count;
+
+    hd_pack *pack;
+    hd_texture textures[HD_PACK_MAX_FILES];
+    GLuint empty_array;
+    hashmap hd_by_guid; // surface guid -> const hd_pack_entry * (NULL: no HD art)
+    vga_palette base_copy;
+    bool base_uploaded;
+    uint64_t frame;
+
+    int viewport_w;
+    int viewport_h;
+    int screen_w;
+    int screen_h;
+    int fb_scale;
+    bool fullscreen;
+    bool vsync;
+    int aspect;
+    int scaling_mode;
+    int target_move_x;
+    int target_move_y;
+    bool draw_atlas;
+    irect culling_area;
+
+    uint64_t framerate_limit;
+    uint64_t last_tick;
+
+    object_array_blend_mode current_blend_mode;
+    GLuint palette_prog_id;
+    GLuint rgba_prog_id;
+    GLuint plain_prog_id;
+    GLuint sprite_prog_id;
+    GLuint post_prog_id;
+    GLuint debug_atlas_prog_id;
+
+    video_screenshot_signal screenshot_cb;
+} gl3_hd_context;
+
+static renderer_availability get_availability(void) {
+    // Dual-source blending (hd_sprite.frag) is core in OpenGL 3.3.
+    return has_gl_available(3, 3) ? RENDERER_HEALTHY : RENDERER_UNAVAILABLE;
+}
+
+static const char *get_description(void) {
+    return "OpenGL 3.3 renderer for HD art packs";
+}
+
+static const char *get_name(void) {
+    return "OpenGL3-HD";
+}
+
+static void set_framerate_limit(gl3_hd_context *ctx, int framerate_limit) {
+    if(framerate_limit == 0) {
+        ctx->framerate_limit = 0;
+    } else {
+        ctx->framerate_limit = (1.0 / framerate_limit) * SDL_GetPerformanceFrequency();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// HD texture arrays
+
+static void bind_array(GLuint unit, GLuint id) {
+    binding_active_tex(unit);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, id);
+}
+
+static GLuint create_array(int size, int layers, const uint8_t *data) {
+    GLuint id = 0;
+    glGenTextures(1, &id);
+    bind_array(TEX_UNIT_HD_ALBEDO, id);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, data != NULL ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, data != NULL ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_BASE_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, data != NULL ? HD_MAX_MIP_LEVEL : 0);
+    if(data != NULL) {
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, size, size, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+        glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+    } else {
+        static const uint8_t zero[4] = {0, 0, 0, 0};
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 1, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, zero);
+    }
+    return id;
+}
+
+static void free_texture(hd_texture *t) {
+    if(t->albedo != 0) {
+        glDeleteTextures(1, &t->albedo);
+    }
+    if(t->mask != 0) {
+        glDeleteTextures(1, &t->mask);
+    }
+    memset(t, 0, sizeof(hd_texture));
+}
+
+// Read a texture array of the pack, the first time one of its frames is drawn.
+static bool use_texture(gl3_hd_context *ctx, int file) {
+    hd_texture *t = &ctx->textures[file];
+    if(t->albedo != 0) {
+        t->last_used = ctx->frame;
+        return true;
+    }
+    if(t->failed) {
+        return false;
+    }
+    int size = 0, layers = 0;
+    uint8_t *data = NULL;
+    if(!hd_pack_read_array(ctx->pack, file, false, &size, &layers, &data)) {
+        t->failed = true;
+        return false;
+    }
+    t->albedo = create_array(size, layers, data);
+    omf_free(data);
+    t->size = size;
+    t->layers = layers;
+    if(hd_pack_file_has_mask(ctx->pack, file)) {
+        int mask_size = 0, mask_layers = 0;
+        if(!hd_pack_read_array(ctx->pack, file, true, &mask_size, &mask_layers, &data)) {
+            free_texture(t);
+            t->failed = true;
+            return false;
+        }
+        if(mask_size != size || mask_layers != layers) {
+            log_error("HD pack: the colormask array of %s has another layout than its art",
+                      hd_pack_file_stem(ctx->pack, file));
+            omf_free(data);
+            free_texture(t);
+            t->failed = true;
+            return false;
+        }
+        t->mask = create_array(size, layers, data);
+        omf_free(data);
+    }
+    t->last_used = ctx->frame;
+    log_info("HD pack: loaded %s (%d x %dx%d%s)", hd_pack_file_stem(ctx->pack, file), layers, size, size,
+             t->mask != 0 ? ", with colormask" : "");
+    return true;
+}
+
+static void free_idle_textures(gl3_hd_context *ctx) {
+    for(int i = 0; i < HD_PACK_MAX_FILES; i++) {
+        hd_texture *t = &ctx->textures[i];
+        if(t->albedo != 0 && ctx->frame - t->last_used > HD_TEXTURE_IDLE_FRAMES) {
+            log_debug("HD pack: freeing %s", hd_pack_file_stem(ctx->pack, i));
+            free_texture(t);
+        }
+    }
+}
+
+static void close_pack(gl3_hd_context *ctx) {
+    for(int i = 0; i < HD_PACK_MAX_FILES; i++) {
+        free_texture(&ctx->textures[i]);
+    }
+    hashmap_clear(&ctx->hd_by_guid);
+    hd_pack_close(&ctx->pack);
+}
+
+static void open_pack(gl3_hd_context *ctx) {
+    close_pack(ctx);
+    const char *dir = hd_pack_configured_dir();
+    if(!hd_pack_configured_enabled()) {
+        log_info("HD renderer: HD art is switched off (Original+)");
+        return;
+    }
+    if(*dir == 0) {
+        log_info("HD renderer: no HD pack configured (Original+)");
+        return;
+    }
+    ctx->pack = hd_pack_open(dir);
+    if(ctx->pack == NULL) {
+        log_info("HD renderer: no HD pack in %s (Original+)", dir);
+    }
+}
+
+// The pack entry for the image being drawn, by the fingerprint of its pixels; NULL when there is no HD art.
+static const hd_pack_entry *find_hd_art(gl3_hd_context *ctx, const surface *sur) {
+    if(ctx->pack == NULL || sur->data == NULL) {
+        return NULL;
+    }
+    void *value = NULL;
+    if(hashmap_get_int(&ctx->hd_by_guid, sur->guid, &value, NULL) == 0) {
+        const hd_pack_entry *cached;
+        memcpy((void *)&cached, value, sizeof(cached));
+        return cached;
+    }
+    if(hashmap_size(&ctx->hd_by_guid) >= GUID_CACHE_LIMIT) {
+        hashmap_clear(&ctx->hd_by_guid);
+    }
+    // As sprite_original_fingerprint(): original images only use palette indexes below 256.
+    const hd_pack_entry *entry = NULL;
+    uint64_t fingerprint = frame_fingerprint_begin(sur->w, sur->h, sur->transparent);
+    bool original = true;
+    for(int i = 0; i < sur->w * sur->h && original; i++) {
+        original = ((unsigned)sur->data[i] >> 8) == 0;
+        fingerprint = frame_fingerprint_add(fingerprint, (uint8_t)sur->data[i]);
+    }
+    if(original) {
+        entry = hd_pack_find(ctx->pack, fingerprint);
+    }
+    hashmap_put_int(&ctx->hd_by_guid, sur->guid, (void *)&entry, sizeof(entry));
+    return entry;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Context
+
+#define INSTANCE_FIELD(base, field) ((const void *)(uintptr_t)((base) + offsetof(hd_instance, field)))
+
+static void set_instance_layout(size_t first_instance) {
+    const GLsizei stride = sizeof(hd_instance);
+    const size_t base = first_instance * sizeof(hd_instance);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, stride, INSTANCE_FIELD(base, dst));
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride, INSTANCE_FIELD(base, hd));
+    glVertexAttribIPointer(2, 4, GL_INT, stride, INSTANCE_FIELD(base, src));
+    glVertexAttribIPointer(3, 4, GL_INT, stride, INSTANCE_FIELD(base, params));
+    glVertexAttribIPointer(4, 4, GL_INT, stride, INSTANCE_FIELD(base, pal));
+}
+
+static void create_instance_buffer(gl3_hd_context *ctx) {
+    ctx->instance_vbo = vbo_create(sizeof(ctx->instances));
+    ctx->instance_vao = vao_create();
+    bindings_bind_vbo(ctx->instance_vbo);
+    set_instance_layout(0);
+    for(GLuint i = 0; i < 5; i++) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribDivisor(i, 1);
+    }
+}
+
+static void create_classic_targets(gl3_hd_context *ctx) {
+    const int fb_w = NATIVE_W * ctx->fb_scale;
+    const int fb_h = NATIVE_H * ctx->fb_scale;
+    ctx->paletted_target = render_target_create(TEX_UNIT_FBO, fb_w, fb_h, GL_RGBA16, GL_RGBA, GL_NEAREST);
+    ctx->classic_target = render_target_create(TEX_UNIT_CLASSIC, fb_w, fb_h, GL_RGBA8, GL_RGBA, GL_NEAREST);
+    ctx->plain_target = render_target_create(TEX_UNIT_PLAIN, fb_w, fb_h, GL_RGBA8, GL_RGBA, GL_NEAREST);
+}
+
+static void free_classic_targets(gl3_hd_context *ctx) {
+    render_target_free(&ctx->paletted_target);
+    render_target_free(&ctx->classic_target);
+    render_target_free(&ctx->plain_target);
+}
+
+static void bind_program_uniforms(const gl3_hd_context *ctx) {
+    GLfloat projection_matrix[16];
+    ortho2d(projection_matrix, 0.0f, NATIVE_W, NATIVE_H, 0.0f);
+
+    activate_program(ctx->palette_prog_id);
+    bind_uniform_4fv(ctx->palette_prog_id, "projection", projection_matrix);
+    bind_uniform_1i(ctx->palette_prog_id, "atlas", TEX_UNIT_ATLAS);
+    bind_uniform_1i(ctx->palette_prog_id, "remaps", TEX_UNIT_REMAPS);
+
+    activate_program(ctx->rgba_prog_id);
+    bind_uniform_4fv(ctx->rgba_prog_id, "projection", projection_matrix);
+    bind_uniform_1i(ctx->rgba_prog_id, "palette", TEX_UNIT_PALETTE);
+    bind_uniform_1i(ctx->rgba_prog_id, "framebuffer", TEX_UNIT_FBO);
+    bind_uniform_1i(ctx->rgba_prog_id, "remaps", TEX_UNIT_REMAPS);
+
+    activate_program(ctx->plain_prog_id);
+    bind_uniform_4fv(ctx->plain_prog_id, "projection", projection_matrix);
+    bind_uniform_1i(ctx->plain_prog_id, "palette", TEX_UNIT_PALETTE);
+    bind_uniform_1i(ctx->plain_prog_id, "framebuffer", TEX_UNIT_FBO);
+
+    activate_program(ctx->sprite_prog_id);
+    bind_uniform_4fv(ctx->sprite_prog_id, "projection", projection_matrix);
+    bind_uniform_1i(ctx->sprite_prog_id, "atlas", TEX_UNIT_ATLAS);
+    bind_uniform_1i(ctx->sprite_prog_id, "remaps", TEX_UNIT_REMAPS);
+    bind_uniform_1i(ctx->sprite_prog_id, "palette", TEX_UNIT_PALETTE);
+    bind_uniform_1i(ctx->sprite_prog_id, "base_palette", TEX_UNIT_BASE_PALETTE);
+    bind_uniform_1i(ctx->sprite_prog_id, "hd_albedo", TEX_UNIT_HD_ALBEDO);
+    bind_uniform_1i(ctx->sprite_prog_id, "hd_mask", TEX_UNIT_HD_MASK);
+
+    activate_program(ctx->post_prog_id);
+    bind_uniform_4fv(ctx->post_prog_id, "projection", projection_matrix);
+    bind_uniform_1i(ctx->post_prog_id, "classic", TEX_UNIT_CLASSIC);
+    bind_uniform_1i(ctx->post_prog_id, "plain", TEX_UNIT_PLAIN);
+    bind_uniform_1i(ctx->post_prog_id, "hd", TEX_UNIT_HD_LAYER);
+
+    activate_program(ctx->debug_atlas_prog_id);
+    bind_uniform_4fv(ctx->debug_atlas_prog_id, "projection", projection_matrix);
+    bind_uniform_1i(ctx->debug_atlas_prog_id, "palette", TEX_UNIT_PALETTE);
+    bind_uniform_1i(ctx->debug_atlas_prog_id, "atlas", TEX_UNIT_ATLAS);
+}
+
+static void delete_programs(gl3_hd_context *ctx) {
+    GLuint *programs[] = {&ctx->palette_prog_id, &ctx->rgba_prog_id,  &ctx->plain_prog_id,
+                          &ctx->sprite_prog_id,  &ctx->post_prog_id,  &ctx->debug_atlas_prog_id};
+    for(unsigned i = 0; i < sizeof(programs) / sizeof(programs[0]); i++) {
+        if(*programs[i] != 0) {
+            delete_program(*programs[i]);
+            *programs[i] = 0;
+        }
+    }
+}
+
+static bool create_programs(gl3_hd_context *ctx) {
+    return create_program(&ctx->palette_prog_id, "palette.vert", "palette.frag") &&
+           create_program(&ctx->rgba_prog_id, "rgba.vert", "rgba.frag") &&
+           create_program(&ctx->plain_prog_id, "rgba.vert", "hd_plain.frag") &&
+           create_program(&ctx->sprite_prog_id, "hd_sprite.vert", "hd_sprite.frag") &&
+           create_program(&ctx->post_prog_id, "hd_post.vert", "hd_post.frag") &&
+           create_program(&ctx->debug_atlas_prog_id, "rgba.vert", "debug_atlas.frag");
+}
+
+static bool setup_context(void *userdata, int window_w, int window_h, bool fullscreen, bool vsync, int aspect,
+                          int framerate_limit, int fb_scale, int scaling_mode) {
+    gl3_hd_context *ctx = userdata;
+    if(SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+        log_error("Unable to initialize SDL video subsystem: %s", SDL_GetError());
+        return false;
+    }
+    ctx->screen_w = window_w;
+    ctx->screen_h = window_h;
+    ctx->fullscreen = fullscreen;
+    ctx->fb_scale = fb_scale;
+    ctx->vsync = vsync;
+    ctx->aspect = aspect;
+    ctx->scaling_mode = scaling_mode;
+    ctx->target_move_x = 0;
+    ctx->target_move_y = 0;
+    ctx->current_blend_mode = MODE_SET;
+    ctx->last_tick = SDL_GetPerformanceCounter();
+    set_framerate_limit(ctx, framerate_limit);
+    if(scaling_mode != 0) {
+        log_info("HD renderer: the scaling filter setting is not used, the HD layer is drawn at output resolution");
+    }
+
+    if(!create_window(&ctx->window, window_w, window_h, fullscreen)) {
+        goto error_0;
+    }
+    if(!create_gl_context(&ctx->gl_context, ctx->window)) {
+        goto error_1;
+    }
+    if(!set_vsync(ctx->vsync)) {
+        goto error_2;
+    }
+    if(!create_programs(ctx)) {
+        delete_programs(ctx);
+        goto error_2;
+    }
+
+    SDL_GL_GetDrawableSize(ctx->window, &ctx->viewport_w, &ctx->viewport_h);
+    glClearColor(0.0, 0.0, 0.0, 1.0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+
+    ctx->atlas = atlas_create(TEX_UNIT_ATLAS, 2048, 2048);
+    ctx->objects = object_array_create(2048.0f, 2048.0f);
+    ctx->palette = gl_palette_create(TEX_UNIT_PALETTE);
+    ctx->base_palette = gl_palette_create(TEX_UNIT_BASE_PALETTE);
+    ctx->remaps = remaps_create(TEX_UNIT_REMAPS);
+    create_classic_targets(ctx);
+    create_instance_buffer(ctx);
+    ctx->empty_array = create_array(1, 1, NULL);
+    hashmap_create(&ctx->hd_by_guid);
+    ctx->base_uploaded = false;
+    vga_state_mark_dirty();
+
+    bind_program_uniforms(ctx);
+    open_pack(ctx);
+
+    log_info("OpenGL3-HD renderer initialized!");
+    return true;
+
+error_2:
+    SDL_GL_DeleteContext(ctx->gl_context);
+error_1:
+    SDL_DestroyWindow(ctx->window);
+error_0:
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    return false;
+}
+
+static void get_context_state(void *userdata, int *window_w, int *window_h, bool *fullscreen, bool *vsync, int *aspect,
+                              int *fb_scale) {
+    gl3_hd_context *ctx = userdata;
+    if(window_w != NULL) {
+        *window_w = ctx->screen_w;
+    }
+    if(window_h != NULL) {
+        *window_h = ctx->screen_h;
+    }
+    if(fullscreen != NULL) {
+        *fullscreen = ctx->fullscreen;
+    }
+    if(vsync != NULL) {
+        *vsync = ctx->vsync;
+    }
+    if(aspect != NULL) {
+        *aspect = ctx->aspect;
+    }
+    if(fb_scale != NULL) {
+        *fb_scale = ctx->fb_scale;
+    }
+}
+
+static bool reset_context_with(void *userdata, int window_w, int window_h, bool fullscreen, bool vsync, int aspect,
+                               int framerate_limit, int fb_scale, int scaling_mode) {
+    gl3_hd_context *ctx = userdata;
+    ctx->screen_w = window_w;
+    ctx->screen_h = window_h;
+    ctx->fullscreen = fullscreen;
+    ctx->vsync = vsync;
+    ctx->aspect = aspect;
+    ctx->scaling_mode = scaling_mode;
+
+    set_framerate_limit(ctx, framerate_limit);
+    bool success = resize_window(ctx->window, window_w, window_h, fullscreen);
+    success = set_vsync(ctx->vsync) && success;
+
+    if(ctx->fb_scale != fb_scale) {
+        ctx->fb_scale = fb_scale;
+        free_classic_targets(ctx);
+        create_classic_targets(ctx);
+    }
+    SDL_GL_GetDrawableSize(ctx->window, &ctx->viewport_w, &ctx->viewport_h);
+    log_info("OpenGL3-HD renderer reset.");
+    return success;
+}
+
+// video_reinit_renderer(): read the HD settings again (pack folder, HD art on or off).
+static void reset_context(void *userdata) {
+    gl3_hd_context *ctx = userdata;
+    open_pack(ctx);
+}
+
+static void close_context(void *userdata) {
+    gl3_hd_context *ctx = userdata;
+    close_pack(ctx);
+    hashmap_free(&ctx->hd_by_guid);
+    if(ctx->empty_array != 0) {
+        glDeleteTextures(1, &ctx->empty_array);
+        ctx->empty_array = 0;
+    }
+    vbo_free(ctx->instance_vbo);
+    vao_free(ctx->instance_vao);
+    render_target_free(&ctx->hd_target);
+    free_classic_targets(ctx);
+    remaps_free(&ctx->remaps);
+    gl_palette_free(&ctx->palette);
+    gl_palette_free(&ctx->base_palette);
+    object_array_free(&ctx->objects);
+    atlas_free(&ctx->atlas);
+    delete_programs(ctx);
+    SDL_GL_DeleteContext(ctx->gl_context);
+    SDL_DestroyWindow(ctx->window);
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    log_info("OpenGL3-HD renderer closed.");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Drawing
+
+static void add_instance_to_runs(gl3_hd_context *ctx, int file) {
+    hd_run *last = ctx->run_count > 0 ? &ctx->runs[ctx->run_count - 1] : NULL;
+    if(last != NULL && (file < 0 || last->file < 0 || last->file == file)) {
+        if(last->file < 0) {
+            last->file = file;
+        }
+        last->count++;
+        return;
+    }
+    if(ctx->run_count >= MAX_RUNS) {
+        return; // cannot happen: at most one run per instance... but keep the arrays safe
+    }
+    hd_run *run = &ctx->runs[ctx->run_count++];
+    run->start = ctx->instance_count;
+    run->count = 1;
+    run->file = file;
+}
+
+static void draw_surface(void *userdata, const surface *src_surface, irect *dst, int remap_offset, int remap_rounds,
+                         int palette_offset, int palette_limit, int opacity, unsigned int flip_mode,
+                         unsigned int options) {
+    gl3_hd_context *ctx = userdata;
+    uint16_t tx, ty, tw, th;
+    if(!atlas_get(ctx->atlas, src_surface, &tx, &ty, &tw, &th)) {
+        return;
+    }
+    object_array_add(ctx->objects, dst->x, dst->y, dst->w, dst->h, tx, ty, tw, th, flip_mode, src_surface->transparent,
+                     remap_offset, remap_rounds, palette_offset, palette_limit, opacity, options);
+
+    // Framebuffer effects change what is under them: they reach the HD layer through hd_post.frag.
+    if(remap_rounds > 0 || (options & (SPRITE_SHADOW | SPRITE_INDEX_ADD | SPRITE_TRANSLUCENT)) != 0) {
+        return;
+    }
+    if(ctx->instance_count >= MAX_INSTANCES || ctx->run_count >= MAX_RUNS || dst->w <= 0 || dst->h <= 0) {
+        return;
+    }
+    // The same image can be in several game files: prefer a texture array that is loaded already.
+    const hd_pack_entry *entry = find_hd_art(ctx, src_surface);
+    for(const hd_pack_entry *e = entry; e != NULL; e = hd_pack_find_next(ctx->pack, e)) {
+        if(ctx->textures[e->file].albedo != 0) {
+            entry = e;
+            break;
+        }
+    }
+    int file = -1;
+    if(entry != NULL && use_texture(ctx, entry->file)) {
+        file = entry->file;
+    }
+
+    hd_instance *in = &ctx->instances[ctx->instance_count];
+    in->dst[0] = (GLfloat)dst->x;
+    in->dst[1] = (GLfloat)dst->y;
+    in->dst[2] = (GLfloat)dst->w;
+    in->dst[3] = (GLfloat)dst->h;
+    in->src[0] = tx;
+    in->src[1] = ty;
+    in->src[2] = tw;
+    in->src[3] = th;
+    if(file >= 0) {
+        in->hd[0] = entry->x;
+        in->hd[1] = entry->y;
+        in->hd[2] = entry->w;
+        in->hd[3] = entry->h;
+        in->params[0] = entry->layer;
+    } else {
+        memset(in->hd, 0, sizeof(in->hd));
+        in->params[0] = 0;
+    }
+    const bool mask = file >= 0 && entry->colormask && ctx->textures[file].mask != 0;
+    in->params[1] = (GLint)(flip_mode & (FLIP_HORIZONTAL | FLIP_VERTICAL)) | (mask ? 4 : 0);
+    in->params[2] = src_surface->transparent;
+    in->params[3] = (GLint)options;
+    in->pal[0] = palette_offset;
+    in->pal[1] = palette_limit;
+    in->pal[2] = remap_offset;
+    in->pal[3] = opacity;
+    add_instance_to_runs(ctx, file);
+    ctx->instance_count++;
+}
+
+static void move_target(void *userdata, int x, int y) {
+    gl3_hd_context *ctx = userdata;
+    ctx->target_move_x = x;
+    ctx->target_move_y = y;
+}
+
+static void render_prepare(void *userdata, const unsigned framebuffer_options) {
+    gl3_hd_context *ctx = userdata;
+    object_array_prepare(ctx->objects);
+    ctx->instance_count = 0;
+    ctx->run_count = 0;
+    activate_program(ctx->rgba_prog_id);
+    bind_uniform_1u(ctx->rgba_prog_id, "framebuffer_options", framebuffer_options);
+}
+
+// Same as the classic renderer.
+static inline void video_set_blend_mode(gl3_hd_context *ctx, object_array_blend_mode request_mode) {
+    if(ctx->current_blend_mode == request_mode) {
+        return;
+    }
+    if(request_mode == MODE_SET) {
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    } else if(request_mode == MODE_ADD) {
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    } else if(request_mode == MODE_REMAP) {
+        glColorMask(GL_FALSE, GL_TRUE, GL_FALSE, GL_FALSE);
+    } else if(request_mode == MODE_SPRITE_SHADOW) {
+        glColorMask(GL_FALSE, GL_TRUE, GL_FALSE, GL_FALSE);
+        glEnable(GL_BLEND);
+        glBlendEquation(GL_MAX);
+    } else if(request_mode == MODE_TRANSLUCENT) {
+        glColorMask(GL_FALSE, GL_TRUE, GL_TRUE, GL_TRUE);
+    } else {
+        assert(!"invalid blend mode");
+        return;
+    }
+    if(request_mode != MODE_SPRITE_SHADOW) {
+        glDisable(GL_BLEND);
+    }
+    ctx->current_blend_mode = request_mode;
+}
+
+static void capture_screenshot(gl3_hd_context *ctx) {
+    irect r = irect_create(0, 0, ctx->screen_w, ctx->screen_h);
+    unsigned char *buffer = omf_malloc(r.w * r.h * 3);
+    glReadPixels(r.x, r.y, r.w, r.h, GL_RGB, GL_UNSIGNED_BYTE, buffer);
+    ctx->screenshot_cb(&r, buffer, true);
+    omf_free(buffer);
+}
+
+// The game's area in the window (4:3 or stretched), without screen shake.
+static irect game_viewport(const gl3_hd_context *ctx) {
+    irect viewport = irect_create(0, 0, ctx->viewport_w, ctx->viewport_h);
+    if(ctx->aspect == 0) {
+        const irect window = viewport;
+        find_resolution_for_aspect_ratio(&viewport, &window, 4, 3);
+    }
+    return viewport;
+}
+
+// Same as the classic renderer: the viewport, moved for screen shakes.
+static inline void set_screen_viewport(const gl3_hd_context *ctx) {
+    irect viewport = game_viewport(ctx);
+    float move_ratio = viewport.w / NATIVE_W;
+    viewport.x += ctx->target_move_x * move_ratio;
+    viewport.y += ctx->target_move_y * move_ratio;
+    glViewport(viewport.x, viewport.y, viewport.w, viewport.h);
+}
+
+static inline void flush_palettes(gl3_hd_context *ctx) {
+    vga_index first, last;
+    vga_palette *pal;
+    if(vga_state_is_palette_dirty(&pal, &first, &last)) {
+        gl_palette_update(ctx->palette, pal, first, last);
+        vga_state_mark_palette_flushed();
+    }
+    const vga_palette *base = vga_state_get_base_palette();
+    if(!ctx->base_uploaded || memcmp(base, &ctx->base_copy, sizeof(vga_palette)) != 0) {
+        memcpy(&ctx->base_copy, base, sizeof(vga_palette));
+        gl_palette_update(ctx->base_palette, base, 0, VGA_PALETTE_SIZE - 1);
+        ctx->base_uploaded = true;
+    }
+}
+
+static inline void flush_remaps(gl3_hd_context *ctx) {
+    vga_remap_tables *tables;
+    if(vga_state_is_remap_dirty(&tables)) {
+        remaps_update(ctx->remaps, tables);
+        vga_state_mark_remaps_flushed();
+    }
+}
+
+// Classic pass: indexed sprites into the paletted framebuffer.
+static inline void finish_offscreen(gl3_hd_context *ctx) {
+    object_array_finish(ctx->objects);
+    object_array_bind(ctx->objects);
+    const int fb_w = NATIVE_W * ctx->fb_scale;
+    const int fb_h = NATIVE_H * ctx->fb_scale;
+    glViewport(0, 0, fb_w, fb_h);
+    object_array_batch batch;
+    object_array_begin(ctx->objects, &batch);
+    activate_program(ctx->palette_prog_id);
+    render_target_activate(ctx->paletted_target);
+    object_array_blend_mode mode;
+    while(object_array_get_batch(ctx->objects, &batch, &mode)) {
+        video_set_blend_mode(ctx, mode);
+        object_array_draw(ctx->objects, &batch);
+    }
+}
+
+static void finish_debug_atlas(gl3_hd_context *ctx) {
+    video_set_blend_mode(ctx, MODE_SET);
+    render_target_deactivate();
+    set_screen_viewport(ctx);
+    activate_program(ctx->debug_atlas_prog_id);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+}
+
+// The classic image and the plain (live palette only) image.
+static void resolve_classic(gl3_hd_context *ctx) {
+    video_set_blend_mode(ctx, MODE_SET);
+    glViewport(0, 0, NATIVE_W * ctx->fb_scale, NATIVE_H * ctx->fb_scale);
+    render_target_activate(ctx->classic_target);
+    activate_program(ctx->rgba_prog_id);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+
+    render_target_activate(ctx->plain_target);
+    activate_program(ctx->plain_prog_id);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+}
+
+static void update_hd_target(gl3_hd_context *ctx) {
+    const irect view = game_viewport(ctx);
+    int h = view.h;
+    int w = view.w;
+    const int forced = hd_pack_configured_render_height();
+    if(forced > 0 && view.h > 0) {
+        h = forced;
+        w = (int)((float)forced * (float)view.w / (float)view.h + 0.5f);
+    }
+    w = max2(w, 1);
+    h = max2(h, 1);
+    if(ctx->hd_target == NULL || w != ctx->hd_w || h != ctx->hd_h) {
+        render_target_free(&ctx->hd_target);
+        ctx->hd_target = render_target_create(TEX_UNIT_HD_LAYER, w, h, GL_RGBA8, GL_RGBA, GL_LINEAR);
+        ctx->hd_w = w;
+        ctx->hd_h = h;
+        log_info("HD renderer: HD layer is %dx%d", w, h);
+    }
+}
+
+// HD pass: the HD layer at output resolution.
+static void draw_hd_layer(gl3_hd_context *ctx) {
+    update_hd_target(ctx);
+    render_target_activate(ctx->hd_target);
+    glViewport(0, 0, ctx->hd_w, ctx->hd_h);
+    glClearColor(0.0, 0.0, 0.0, 0.0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(0.0, 0.0, 0.0, 1.0);
+    if(ctx->instance_count == 0) {
+        return;
+    }
+
+    vao_use(ctx->instance_vao);
+    bindings_bind_vbo(ctx->instance_vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(ctx->instances), NULL, GL_STREAM_DRAW);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(ctx->instance_count * sizeof(hd_instance)), ctx->instances);
+
+    activate_program(ctx->sprite_prog_id);
+    bind_uniform_2f(ctx->sprite_prog_id, "scale", (GLfloat)ctx->hd_w / NATIVE_W, (GLfloat)ctx->hd_h / NATIVE_H);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_SRC1_COLOR);
+    for(int i = 0; i < ctx->run_count; i++) {
+        const hd_run *run = &ctx->runs[i];
+        const hd_texture *t = run->file >= 0 ? &ctx->textures[run->file] : NULL;
+        bind_array(TEX_UNIT_HD_ALBEDO, t != NULL ? t->albedo : ctx->empty_array);
+        bind_array(TEX_UNIT_HD_MASK, t != NULL && t->mask != 0 ? t->mask : ctx->empty_array);
+        GLint page = glGetUniformLocation(ctx->sprite_prog_id, "hd_page");
+        glUniform1f(page, t != NULL ? (GLfloat)t->size : 1.0f);
+        set_instance_layout((size_t)run->start);
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, run->count);
+    }
+    glDisable(GL_BLEND);
+}
+
+static void finish_onscreen(gl3_hd_context *ctx) {
+    render_target_deactivate();
+    set_screen_viewport(ctx);
+    activate_program(ctx->post_prog_id);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+}
+
+static void render_finish(void *userdata) {
+    gl3_hd_context *ctx = userdata;
+    ctx->frame++;
+    flush_palettes(ctx);
+    flush_remaps(ctx);
+    finish_offscreen(ctx);
+    if(ctx->draw_atlas) {
+        finish_debug_atlas(ctx);
+    } else {
+        resolve_classic(ctx);
+        draw_hd_layer(ctx);
+        finish_onscreen(ctx);
+    }
+
+    if(ctx->screenshot_cb) {
+        capture_screenshot(ctx);
+        ctx->screenshot_cb = NULL;
+    }
+    SDL_GL_SwapWindow(ctx->window);
+
+    if(ctx->framerate_limit != 0) {
+        const uint64_t frame_time = SDL_GetPerformanceCounter() - ctx->last_tick;
+        if(frame_time < ctx->framerate_limit) {
+            const double wait = ctx->framerate_limit - frame_time;
+            const double ms_conv = SDL_GetPerformanceFrequency() / 1000;
+            SDL_Delay(wait / ms_conv);
+        }
+        ctx->last_tick = SDL_GetPerformanceCounter();
+    }
+    if(ctx->frame % 60 == 0) {
+        free_idle_textures(ctx);
+    }
+}
+
+// Offscreen captures (newsroom screencaps) read palette indexes: the classic pass only.
+static void render_area_prepare(void *userdata, const irect *area) {
+    gl3_hd_context *ctx = userdata;
+    object_array_prepare(ctx->objects);
+    ctx->instance_count = 0;
+    ctx->run_count = 0;
+    ctx->culling_area = *area;
+}
+
+static void render_area_finish(void *userdata, surface *dst) {
+    gl3_hd_context *ctx = userdata;
+    finish_offscreen(ctx);
+    ctx->instance_count = 0;
+    ctx->run_count = 0;
+
+    const irect *area = &ctx->culling_area;
+    const int x0 = clamp(area->x, 0, NATIVE_W);
+    const int y0 = clamp(area->y, 0, NATIVE_H);
+    const int x1 = clamp(area->x + area->w, 0, NATIVE_W);
+    const int y1 = clamp(area->y + area->h, 0, NATIVE_H);
+    const int scale = ctx->fb_scale;
+    const irect r = irect_create(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale);
+    uint16_t *buffer = omf_calloc(r.w * r.h, sizeof(uint16_t));
+    glReadPixels(r.x, r.y, r.w, r.h, GL_RED, GL_UNSIGNED_SHORT, buffer);
+    surface_create_from_flip_scale(dst, r.w, r.h, buffer, 1023.0f / 65535.0f);
+    omf_free(buffer);
+}
+
+static void capture_screen(void *userdata, video_screenshot_signal screenshot_cb) {
+    gl3_hd_context *ctx = userdata;
+    ctx->screenshot_cb = screenshot_cb;
+}
+
+static void signal_scene_change(void *userdata) {
+    gl3_hd_context *ctx = userdata;
+    atlas_reset(ctx->atlas);
+    hashmap_clear(&ctx->hd_by_guid);
+}
+
+static void signal_draw_atlas(void *userdata, bool toggle) {
+    gl3_hd_context *ctx = userdata;
+    ctx->draw_atlas = toggle;
+}
+
+static void clear_sprite_cache(void *userdata) {
+    gl3_hd_context *ctx = userdata;
+    atlas_clear(ctx->atlas);
+}
+
+static void renderer_create(renderer *r) {
+    r->ctx = omf_calloc(1, sizeof(gl3_hd_context));
+}
+
+static void renderer_destroy(renderer *r) {
+    omf_free(r->ctx);
+}
+
+void gl3_hd_renderer_set_callbacks(renderer *r) {
+    r->get_availability = get_availability;
+    r->get_description = get_description;
+    r->get_name = get_name;
+
+    r->create = renderer_create;
+    r->destroy = renderer_destroy;
+
+    r->setup_context = setup_context;
+    r->get_context_state = get_context_state;
+    r->reset_context_with = reset_context_with;
+    r->reset_context = reset_context;
+    r->close_context = close_context;
+
+    r->draw_surface = draw_surface;
+    r->move_target = move_target;
+    r->render_prepare = render_prepare;
+    r->render_finish = render_finish;
+    r->render_area_prepare = render_area_prepare;
+    r->render_area_finish = render_area_finish;
+
+    r->capture_screen = capture_screen;
+    r->signal_scene_change = signal_scene_change;
+    r->signal_draw_atlas = signal_draw_atlas;
+    r->clear_sprite_cache = clear_sprite_cache;
+}

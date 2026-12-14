@@ -79,6 +79,8 @@ const field f_video[] = {
     F_BOOL(settings_video, instant_console, 0),
     F_BOOL(settings_video, crossfade_on, 1),
     F_INT(settings_video, fb_scale, 1),
+    F_BOOL(settings_video, hd_art, 1),
+    F_STRING(settings_video, hd_pack, ""),
 };
 
 const field f_sound[] = {

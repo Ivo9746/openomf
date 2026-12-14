@@ -9,6 +9,7 @@
 
 #ifdef ENABLE_OPENGL3_RENDERER
 #include "video/renderers/opengl3/gl3_renderer.h"
+#include "video/renderers/opengl3/gl3_hd_renderer.h"
 #endif
 #ifdef ENABLE_NULL_RENDERER
 #include "video/renderers/null/null_renderer.h"
@@ -28,6 +29,7 @@ typedef void (*renderer_init)(renderer *renderer);
 static renderer_init all_renderers[] = {
 #ifdef ENABLE_OPENGL3_RENDERER
     gl3_renderer_set_callbacks,
+    gl3_hd_renderer_set_callbacks,
 #endif
 #ifdef ENABLE_NULL_RENDERER
     null_renderer_set_callbacks,

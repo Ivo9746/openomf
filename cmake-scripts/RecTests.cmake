@@ -76,6 +76,13 @@ if(USE_LIBPNG AND USE_CONFUSE)
                          PROPERTIES LABELS "hd" TIMEOUT 900)
     set_tests_properties("hdtool.placeholder" PROPERTIES FIXTURES_SETUP hdtool_pack)
     set_tests_properties("hdtool.validate" PROPERTIES FIXTURES_REQUIRED hdtool_pack)
+
+    # A compiled pack of every game file at 2x for the HD renderer tests (docs/hd-remaster/14-phase4-results.md).
+    add_test(NAME "hdtool.placeholder-2x" COMMAND hdtool placeholder "${_omf_resources}" "${_hd_out}/placeholder-2x" 2)
+    add_test(NAME "hdtool.pack-all" COMMAND hdtool pack "${_omf_resources}" "${_hd_out}/placeholder-2x" "${_hd_out}/atlas-2x")
+    set_tests_properties("hdtool.placeholder-2x" PROPERTIES LABELS "hd" TIMEOUT 900 FIXTURES_SETUP hd_art_2x)
+    set_tests_properties("hdtool.pack-all" PROPERTIES LABELS "hd" TIMEOUT 900 FIXTURES_REQUIRED hd_art_2x
+                                                     FIXTURES_SETUP hd_pack_2x)
 endif()
 
 file(GLOB _rec_files LIST_DIRECTORIES OFF CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/rectests/*.REC")
@@ -201,7 +208,62 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
                 "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
                 -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
         set_tests_properties("shot.${_name}" PROPERTIES LABELS "shot" TIMEOUT 300)
+
+        # Original+: the HD renderer without a pack must draw exactly the Original images.
+        add_test(NAME "shot-plus.${_name}"
+            COMMAND ${CMAKE_COMMAND}
+                "-DOPENOMF=$<TARGET_FILE:openomf>"
+                "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                "-DREC=${CMAKE_SOURCE_DIR}/rectests/${_name}.REC"
+                "-DTICKS=${_parts}"
+                "-DGOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots/${_name}"
+                "-DTRACE_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_name}.trace"
+                "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-plus.${_name}"
+                "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                "-DRENDERER=OpenGL3-HD"
+                "-DGAME_ARGS=--hd-pack=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-plus.${_name}/no-pack"
+                -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
+        set_tests_properties("shot-plus.${_name}" PROPERTIES LABELS "shot" TIMEOUT 300)
     endforeach()
+
+    # HD mode with the placeholder pack of every game file: golden HD images, and every scene in all three modes.
+    if(TARGET hdtool)
+        set(_hd_shot_recs
+            "PYROS_DESTRUCT 92 185 277 358"     # Pyros against Electra: colormasks of both players, flames, shadows
+            "STASIS-FREEZES 45 90 135 175")     # Chronos stasis: remapped (frozen) HAR
+        foreach(_entry ${_hd_shot_recs})
+            string(REPLACE " " ";" _parts "${_entry}")
+            list(POP_FRONT _parts _name)
+            add_test(NAME "shot-hd.${_name}"
+                COMMAND ${CMAKE_COMMAND}
+                    "-DOPENOMF=$<TARGET_FILE:openomf>"
+                    "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                    "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                    "-DREC=${CMAKE_SOURCE_DIR}/rectests/${_name}.REC"
+                    "-DTICKS=${_parts}"
+                    "-DGOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-hd/${_name}"
+                    "-DTRACE_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_name}.trace"
+                    "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-hd.${_name}"
+                    "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                    "-DRENDERER=OpenGL3-HD"
+                    "-DGAME_ARGS=--hd-pack=${CMAKE_BINARY_DIR}/hd-$<CONFIG>/atlas-2x"
+                    -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
+            set_tests_properties("shot-hd.${_name}" PROPERTIES LABELS "shot;hd" TIMEOUT 600
+                                                           FIXTURES_REQUIRED hd_pack_2x)
+        endforeach()
+        add_test(NAME "tour.scenes"
+            COMMAND ${CMAKE_COMMAND}
+                "-DOPENOMF=$<TARGET_FILE:openomf>"
+                "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/tour.scenes"
+                "-DHD_PACK=${CMAKE_BINARY_DIR}/hd-$<CONFIG>/atlas-2x"
+                "-DHD_GOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-hd/tour"
+                "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunSceneTour.cmake")
+        set_tests_properties("tour.scenes" PROPERTIES LABELS "shot;hd" TIMEOUT 900 FIXTURES_REQUIRED hd_pack_2x)
+    endif()
     list(LENGTH _shot_recs _shot_count)
-    message(STATUS "Development: ${_shot_count} golden screenshot tests are enabled")
+    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+ tests) are enabled")
 endif()

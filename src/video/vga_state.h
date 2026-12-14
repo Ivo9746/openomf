@@ -54,6 +54,12 @@ void vga_state_mark_remaps_flushed(void);
 void vga_state_mark_dirty(void);
 
 /**
+ * @brief The base palette: the palette before palette transforms (flashes, fades) are applied.
+ * @details Read-only. The HD renderer compares it with the current palette to apply palette effects to HD art.
+ */
+const vga_palette *vga_state_get_base_palette(void);
+
+/**
  * @brief Check if the palette has been modified
  * @param palette Output for pointer to current palette
  * @param dirty_range_first Output for first dirty index (can be NULL)

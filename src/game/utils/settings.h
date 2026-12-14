@@ -53,6 +53,8 @@ typedef struct {
     int instant_console;
     int crossfade_on;
     int fb_scale;
+    int hd_art;    // OpenGL3-HD: draw HD art from the pack (off: Original+)
+    char *hd_pack; // OpenGL3-HD: compiled HD pack folder ("": the "hd" folder in the resource folder)
 } settings_video;
 
 typedef struct {

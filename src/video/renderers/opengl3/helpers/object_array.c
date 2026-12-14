@@ -129,6 +129,10 @@ bool object_array_get_batch(const object_array *array, object_array_batch *state
     return true;
 }
 
+void object_array_bind(const object_array *array) {
+    vao_use(array->vao_id);
+}
+
 void object_array_draw(const object_array *array, object_array_batch *state) {
     int count = state->end - state->start;
     glMultiDrawArrays(GL_TRIANGLE_FAN, array->fans_starts + state->start, array->fans_sizes + state->start, count);

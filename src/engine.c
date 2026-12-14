@@ -15,17 +15,21 @@
 #include "platform/time.h"
 #include "resources/languages.h"
 #include "resources/modmanager.h"
+#include "resources/resource_paths.h"
 #include "resources/resource_files.h"
 #include "resources/sounds_loader.h"
 #include "utils/allocator.h"
+#include "utils/c_array_util.h"
 #include "utils/log.h"
 #include "utils/miscmath.h"
 #include "utils/png_writer.h"
 #include "utils/time_fmt.h"
+#include "video/hd_pack.h"
 #include "video/vga_state.h"
 #include "video/video.h"
 #include <SDL.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #define MAX_TICKS_PER_FRAME 10
 #define TICK_EXPIRY_MS 100
@@ -69,6 +73,18 @@ int engine_init(const engine_init_flags *init_flags) {
     if(!presentation_trace_open(&init_flags->presentation_trace)) {
         goto exit_0;
     }
+
+    // HD renderer: the pack from --hd-pack, else from the settings, else the "hd" folder in the resource folder.
+    path hd_dir;
+    if(path_is_set(&init_flags->hd_pack)) {
+        hd_dir = init_flags->hd_pack;
+    } else if(setting->video.hd_pack != NULL && strlen(setting->video.hd_pack) > 0) {
+        path_from_c(&hd_dir, setting->video.hd_pack);
+    } else {
+        hd_dir = get_resource_dir();
+        path_append(&hd_dir, "hd");
+    }
+    hd_pack_configure(path_c(&hd_dir), setting->video.hd_art != 0, init_flags->hd_render_height);
 
     // Initialize everything.
     video_scan_renderers();
@@ -227,6 +243,102 @@ static void engine_take_test_screenshots(game_state *gs, const engine_init_flags
         video_schedule_screenshot(save_test_screenshot);
         video_render_finish();
     }
+}
+
+// --scene-tour: every scene in turn. Menus are captured after a number of static (menu) ticks, arenas after the same
+// number of dynamic (simulation) ticks, so that the captured frame does not depend on the wall clock.
+// Not SCENE_TRN_CUTSCENE (only valid during a tournament) or SCENE_LOBBY (network).
+static const unsigned int tour_scenes[] = {SCENE_INTRO,  SCENE_MENU,   SCENE_CREDITS,    SCENE_MECHLAB, SCENE_VS,
+                                           SCENE_MELEE,  SCENE_NEWSROOM, SCENE_ARENA0,   SCENE_ARENA1,  SCENE_ARENA2,
+                                           SCENE_ARENA3, SCENE_ARENA4, SCENE_SCOREBOARD, SCENE_END,     SCENE_END1,
+                                           SCENE_END2};
+static unsigned int tour_step = 0;
+static int tour_ticks = 0;
+static unsigned int tour_scene_id = SCENE_NONE;
+
+static void engine_scene_tour(game_state *gs, const engine_init_flags *init_flags, bool dynamic_tick) {
+    if(init_flags->scene_tour_ticks == 0 || gs->next_id != gs->this_id || scene_is_arena(gs->sc) != dynamic_tick) {
+        return;
+    }
+    if(gs->this_id != tour_scene_id) {
+        tour_scene_id = gs->this_id;
+        tour_ticks = 0;
+    }
+    if(++tour_ticks < init_flags->scene_tour_ticks) {
+        return;
+    }
+
+    char name[64];
+    snprintf(name, sizeof(name), "tour%02u-scene%02u.png", tour_step, gs->this_id);
+    test_screenshot_file = init_flags->screenshot_dir;
+    path_append(&test_screenshot_file, name);
+    video_clear_sprite_cache();
+    game_state_palette_transform(gs);
+    vga_state_render();
+    engine_render_game(gs);
+    osd_render();
+    console_render();
+    video_schedule_screenshot(save_test_screenshot);
+    video_render_finish();
+
+    if(tour_step < N_ELEMENTS(tour_scenes)) {
+        game_state_set_next(gs, tour_scenes[tour_step]);
+    } else {
+        game_state_set_next(gs, SCENE_NONE);
+    }
+    tour_step++;
+}
+
+// --benchmark: time between finished frames.
+#define BENCHMARK_MAX_FRAMES (1 << 18)
+#define BENCHMARK_WARMUP_FRAMES 60
+static float *benchmark_ms = NULL;
+static int benchmark_frames = 0;
+static uint64_t benchmark_last = 0;
+
+static void engine_benchmark_frame(const engine_init_flags *init_flags) {
+    if(!init_flags->benchmark) {
+        return;
+    }
+    const uint64_t now = SDL_GetPerformanceCounter();
+    if(benchmark_ms == NULL) {
+        benchmark_ms = omf_calloc(BENCHMARK_MAX_FRAMES, sizeof(float));
+    } else if(benchmark_frames < BENCHMARK_MAX_FRAMES) {
+        const double ms = (double)(now - benchmark_last) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+        benchmark_ms[benchmark_frames++] = (float)ms;
+    }
+    benchmark_last = now;
+}
+
+static int compare_floats(const void *a, const void *b) {
+    const float fa = *(const float *)a;
+    const float fb = *(const float *)b;
+    return (fa > fb) - (fa < fb);
+}
+
+static void engine_benchmark_report(void) {
+    if(benchmark_ms == NULL) {
+        return;
+    }
+    const int n = benchmark_frames - BENCHMARK_WARMUP_FRAMES;
+    if(n > 0) {
+        float *ms = benchmark_ms + BENCHMARK_WARMUP_FRAMES;
+        double total = 0;
+        for(int i = 0; i < n; i++) {
+            total += ms[i];
+        }
+        qsort(ms, (size_t)n, sizeof(float), compare_floats);
+        const double avg = total / n;
+        char line[256];
+        snprintf(line, sizeof(line),
+                 "Benchmark: %d frames, %.1f FPS, frame time avg %.2f ms, median %.2f ms, 95%% %.2f ms, 99%% %.2f ms, "
+                 "max %.2f ms",
+                 n, 1000.0 / avg, avg, ms[n / 2], ms[(int)(n * 0.95)], ms[(int)(n * 0.99)], ms[n - 1]);
+        log_info("%s", line);
+        printf("%s\n", line);
+    }
+    omf_free(benchmark_ms);
+    benchmark_frames = 0;
 }
 
 void save_palette_shot(void) {
@@ -429,6 +541,13 @@ void engine_run(const engine_init_flags *init_flags) {
         dynamic_wait = min2(dynamic_wait, TICK_EXPIRY_MS);
         static_wait = min2(static_wait, TICK_EXPIRY_MS);
 
+        // --scene-tour: one static and one dynamic tick per frame whatever the wall clock says, so that every capture
+        // shows the same state on every run.
+        if(init_flags->scene_tour_ticks > 0 && !gs->visual_debugger) {
+            dynamic_wait = game_state_ms_per_dyntick(gs);
+            static_wait = STATIC_TICKS;
+        }
+
         // In warp mode, allow more ticks to happen per vsync period.
         bool has_dynamic = true;
         bool has_static = true;
@@ -448,6 +567,7 @@ void engine_run(const engine_init_flags *init_flags) {
                 game_state_static_tick(gs, false);
                 // check if we need to replace the game state
                 engine_check_and_replace_game_state(&gs);
+                engine_scene_tour(gs, init_flags, false);
                 console_tick(gs);
                 osd_tick();
                 static_wait -= STATIC_TICKS;
@@ -463,6 +583,7 @@ void engine_run(const engine_init_flags *init_flags) {
                 engine_check_and_replace_game_state(&gs);
                 engine_snapshot_tick(gs);
                 engine_take_test_screenshots(gs, init_flags);
+                engine_scene_tour(gs, init_flags, true);
                 dynamic_wait -= dyntick_ms;
                 if(gs->delay > 0) {
                     log_debug("applying delay %d", gs->delay);
@@ -488,6 +609,7 @@ void engine_run(const engine_init_flags *init_flags) {
             osd_render();
             console_render();
             video_render_finish();
+            engine_benchmark_frame(init_flags);
         } else {
             // If screen updates are disabled, then wait
             time_sleep_ms(1);
@@ -497,6 +619,7 @@ void engine_run(const engine_init_flags *init_flags) {
     // Free scene object
     game_state_free(gs);
     omf_free(gs);
+    engine_benchmark_report();
 
     log_info(" --- END GAME LOG ---");
 }

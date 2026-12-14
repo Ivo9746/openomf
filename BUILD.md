@@ -104,12 +104,19 @@ When the original game data is available (`-DOMF_TEST_ASSETS=/path/to/openomf-as
   game data: `inventory` lists every original frame; `check-keys` checks that the game's own loaders give every frame
   the same key and fingerprint; `export` writes the artist export; `placeholder` builds a 4x placeholder pack;
   `validate` must report 100% coverage with no errors; `pack` builds KTX2 texture arrays for two files. Output in
-  `<build>/hd-<config>/`.
+  `<build>/hd-<config>/`. `placeholder-2x` and `pack-all` build a 2x pack of every file (about 1.6 GB) for the HD
+  renderer tests below.
 - `soak.<har>`: the same, with player 1 fixed to one HAR against all 11 (`--demo-soak-har`); together the 11 tests
   cover all 121 pairings. These goldens keep every 50th tick plus an MD5 over all ticks of each match.
 - `shot.<NAME>` (only with Mesa, see below): plays a REC through the OpenGL3 renderer, captures the screen
   right after given arena ticks (`--screenshot-at`) and compares the pixels with
   `rectests/screenshots/<NAME>/`. Rendering must also leave the state trace unchanged.
+- `shot-plus.<NAME>` (only with Mesa): the same through the OpenGL3-HD renderer without an HD pack (Original+), against
+  the same goldens.
+- `shot-hd.<NAME>` and `tour.scenes` (labels `shot` and `hd`, only with Mesa): OpenGL3-HD with the 2x pack against
+  `rectests/screenshots-hd/`. `tour.scenes` shows every scene (`--scene-tour`) in Original, Original+ and HD mode;
+  Original+ must equal Original. Set `OMF_UPDATE_GOLDENS=1` to rewrite the HD goldens. See
+  `docs/hd-remaster/14-phase4-results.md`.
 
 The screenshot tests need Mesa's software rasterizer (llvmpipe), so the images do not depend on the GPU or
 its driver. The test refuses to compare when the log shows any other GL renderer.

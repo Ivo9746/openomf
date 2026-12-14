@@ -81,7 +81,15 @@ int main(int argc, char *argv[]) {
     struct arg_int *screenshot_at = arg_intn(NULL, "screenshot-at", "<tick>", 0, MAX_TEST_SCREENSHOTS,
                                              "Capture the screen right after this arena tick (tests)");
     struct arg_file *screenshot_dir =
-        arg_file0(NULL, "screenshot-dir", "<dir>", "Folder for --screenshot-at captures (tests)");
+        arg_file0(NULL, "screenshot-dir", "<dir>", "Folder for --screenshot-at and --scene-tour captures (tests)");
+    struct arg_int *scene_tour = arg_int0(NULL, "scene-tour", "<ticks>",
+                                          "Show every scene for <ticks> menu ticks, capture it, then exit (tests)");
+    struct arg_lit *benchmark =
+        arg_lit0(NULL, "benchmark", "Measure frame times and print them when the game exits (benchmarks)");
+    struct arg_file *hd_pack =
+        arg_file0(NULL, "hd-pack", "<dir>", "Compiled HD pack folder for the OpenGL3-HD renderer");
+    struct arg_int *hd_render_height =
+        arg_int0(NULL, "hd-render-height", "<pixels>", "OpenGL3-HD: draw the HD layer at this height (benchmarks)");
     struct arg_end *end = arg_end(30);
     void *argtable[] = {help,
                         vers,
@@ -107,6 +115,10 @@ int main(int argc, char *argv[]) {
                         demo_soak_har,
                         screenshot_at,
                         screenshot_dir,
+                        scene_tour,
+                        benchmark,
+                        hd_pack,
+                        hd_render_height,
                         end};
     const char *progname = "openomf";
 
@@ -253,6 +265,27 @@ int main(int argc, char *argv[]) {
             init_flags.screenshot_ticks[i] = (uint32_t)screenshot_at->ival[i];
         }
         init_flags.screenshot_count = screenshot_at->count;
+    }
+    if(scene_tour->count > 0) {
+        if(screenshot_dir->count == 0 || scene_tour->ival[0] < 1 || init_flags.playback > 0 ||
+           init_flags.demo_matches > 0 || init_flags.net_mode != NET_MODE_NONE) {
+            fprintf(stderr, "--scene-tour needs a positive tick count and --screenshot-dir, and cannot be combined "
+                            "with --play, --demo-soak or netplay\n");
+            goto exit_0;
+        }
+        path_from_c(&init_flags.screenshot_dir, screenshot_dir->filename[0]);
+        init_flags.scene_tour_ticks = scene_tour->ival[0];
+    }
+    init_flags.benchmark = benchmark->count > 0;
+    if(hd_pack->count > 0) {
+        path_from_c(&init_flags.hd_pack, hd_pack->filename[0]);
+    }
+    if(hd_render_height->count > 0) {
+        if(hd_render_height->ival[0] < 1 || hd_render_height->ival[0] > 8640) {
+            fprintf(stderr, "--hd-render-height must be from 1 to 8640\n");
+            goto exit_0;
+        }
+        init_flags.hd_render_height = hd_render_height->ival[0];
     }
 #endif // defined(USE_ARGTABLE)
 

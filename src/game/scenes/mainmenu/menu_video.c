@@ -8,6 +8,7 @@
 #include "utils/allocator.h"
 #include "utils/c_array_util.h"
 #include "utils/c_string_util.h"
+#include "video/hd_pack.h"
 #include "video/video.h"
 
 struct resolution_t {
@@ -157,6 +158,14 @@ void renderer_toggled(component *c, void *userdata, int pos) {
     strncpy_or_abort(v->renderer, renderer, sizeof(v->renderer));
 }
 
+// OpenGL3-HD: HD art on (HD) or off (Original+), applied at once.
+static void hd_art_toggled(component *c, void *userdata, int pos) {
+    char dir[256];
+    snprintf(dir, sizeof(dir), "%s", hd_pack_configured_dir());
+    hd_pack_configure(dir, pos != 0, hd_pack_configured_render_height());
+    video_reinit_renderer();
+}
+
 void menu_video_done(component *c, void *u) {
     scene *s = u;
     video_menu_data *local = menu_get_userdata(component_get_parent(c));
@@ -301,6 +310,10 @@ component *menu_video_create(scene *s) {
                                                     &setting->video.vsync, offon_opts, 2));
     menu_attach(menu, textselector_create_bind_opts("ASPECT", "Video aspect ratio. Original game is 4:3.", NULL, NULL,
                                                     &setting->video.aspect, aspect_opts, 2));
+    menu_attach(menu, textselector_create_bind_opts("HD ART",
+                                                    "With the OpenGL3-HD renderer: draw HD art from the HD pack. Off "
+                                                    "shows the original sprites.",
+                                                    hd_art_toggled, NULL, &setting->video.hd_art, offon_opts, 2));
     menu_attach(menu, textselector_create_bind_opts("FULLSCREEN", "Run the game in a fullscreen window.", NULL, NULL,
                                                     &setting->video.fullscreen, offon_opts, 2));
 

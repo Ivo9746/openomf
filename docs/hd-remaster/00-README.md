@@ -23,6 +23,7 @@
 | 11 | [Phase 1 results](11-phase1-results.md) | Render snapshot, classic renderer from the snapshot, presentation events |
 | 12 | [Phase 2 results](12-phase2-results.md) | Collision separated from displayed art, 4× placeholder HD pack test |
 | 13 | [Phase 3 results](13-phase3-results.md) | Frame keys, HD pack format, hdtool (inventory, export, placeholder, validator, packer), texture budget |
+| 14 | [Phase 4 results](14-phase4-results.md) | HD renderer `OpenGL3-HD`, Original / Original+ / HD modes, scene tour, benchmark |
 
 ---
 

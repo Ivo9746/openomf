@@ -34,6 +34,7 @@ void log_channel_test_suite(CU_pSuite suite);
 void presentation_test_suite(CU_pSuite suite);
 void sprite_replacement_test_suite(CU_pSuite suite);
 void frame_key_test_suite(CU_pSuite suite);
+void hd_pack_test_suite(CU_pSuite suite);
 
 int main(int argc, char **argv) {
     CU_pSuite suite = NULL;
@@ -61,6 +62,12 @@ int main(int argc, char **argv) {
         goto end;
     }
     frame_key_test_suite(frame_key_suite);
+
+    CU_pSuite hd_pack_suite = CU_add_suite("HD packs", NULL, NULL);
+    if(hd_pack_suite == NULL) {
+        goto end;
+    }
+    hd_pack_test_suite(hd_pack_suite);
 
     CU_pSuite str_suite = CU_add_suite("String", NULL, NULL);
     if(str_suite == NULL) {

@@ -49,6 +49,10 @@ void vga_state_close(void) {
     vga_state_init();
 }
 
+const vga_palette *vga_state_get_base_palette(void) {
+    return &state.base;
+}
+
 void vga_state_push_palette(void) {
     memcpy(&state.pushed, &state.base, sizeof(vga_palette));
 }

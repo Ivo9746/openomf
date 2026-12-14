@@ -6,7 +6,7 @@
  *   hdtool placeholder <resource dir> <pack dir> [scale]
  *   hdtool validate    <resource dir> <pack dir> [report.txt]
  *   hdtool check-keys  <resource dir>
- *   hdtool pack        <resource dir> <pack dir> <out dir> <file>...   (file: e.g. FIGHTR0 or ARENA0.BK)
+ *   hdtool pack        <resource dir> <pack dir> <out dir> [file...]   (file: e.g. FIGHTR0 or ARENA0.BK; none: all)
  *
  * The HD pack format is described in docs/hd-remaster/13-phase3-results.md.
  */
@@ -129,9 +129,10 @@ static void preview_color(const hd_frame *f, uint8_t index, uint8_t *out) {
 }
 
 // HD albedo: player colour regions become neutral grey shading, the colormask says which pilot colour tints them.
+// The grey is the shade within the pilot's 16-colour ramp: shade * 17, so 0 (darkest) to 255 (brightest).
 static void albedo_color(const hd_frame *f, bool colormask, uint8_t index, uint8_t *out) {
     if(colormask && index != 0 && index < HD_PLAYER_COLOR_INDICES) {
-        uint8_t v = (uint8_t)(48 + (index % 16) * 13);
+        uint8_t v = (uint8_t)((index % 16) * 17);
         out[0] = out[1] = out[2] = v;
         out[3] = 255;
         return;
@@ -1041,12 +1042,21 @@ static int cmd_pack(const hd_inventory *inv, const char *pack_dir, const char *o
     fprintf(index, "# path\tfingerprint\ttexture\tlayer\tx\ty\twidth\theight\tcolormask\n");
     double bytes = 0;
     int ret = 0;
-    for(int i = 0; i < nfiles && ret == 0; i++) {
-        char stem[FRAME_KEY_FILE_SIZE];
-        frame_key tmp;
-        frame_key_set(&tmp, FRAME_SOURCE_BK, files[i], 0, 0, 0); // upper case, without extension
-        snprintf(stem, sizeof(stem), "%s", tmp.file);
-        ret = pack_file(inv, pack_dir, out_dir, stem, index, &bytes);
+    if(nfiles > 0) {
+        for(int i = 0; i < nfiles && ret == 0; i++) {
+            char stem[FRAME_KEY_FILE_SIZE];
+            frame_key tmp;
+            frame_key_set(&tmp, FRAME_SOURCE_BK, files[i], 0, 0, 0); // upper case, without extension
+            snprintf(stem, sizeof(stem), "%s", tmp.file);
+            ret = pack_file(inv, pack_dir, out_dir, stem, index, &bytes);
+        }
+    } else {
+        // Every game file, in inventory order
+        for(int i = 0; i < inv->count && ret == 0; i++) {
+            if(i == 0 || strcmp(inv->frames[i].key.file, inv->frames[i - 1].key.file) != 0) {
+                ret = pack_file(inv, pack_dir, out_dir, inv->frames[i].key.file, index, &bytes);
+            }
+        }
     }
     fclose(index);
     if(ret == 0) {
@@ -1198,7 +1208,7 @@ static int usage(void) {
                     "  hdtool placeholder <resource dir> <pack dir> [scale: 2, 4 or 8; default 4]\n"
                     "  hdtool validate    <resource dir> <pack dir> [report.txt]\n"
                     "  hdtool check-keys  <resource dir>\n"
-                    "  hdtool pack        <resource dir> <pack dir> <out dir> <file>...\n");
+                    "  hdtool pack        <resource dir> <pack dir> <out dir> [file...]\n");
     return 2;
 }
 
@@ -1220,7 +1230,7 @@ int main(int argc, char *argv[]) {
     } else if(strcmp(cmd, "placeholder") == 0 && (argc == 4 || argc == 5)) {
         int scale = argc == 5 ? atoi(argv[4]) : 4;
         ret = (scale == 2 || scale == 4 || scale == 8) ? cmd_placeholder(&inv, argv[3], scale) : usage();
-    } else if(strcmp(cmd, "pack") == 0 && argc >= 6) {
+    } else if(strcmp(cmd, "pack") == 0 && argc >= 5) {
         ret = cmd_pack(&inv, argv[3], argv[4], argc - 5, argv + 5);
     } else if(strcmp(cmd, "check-keys") == 0 && argc == 3) {
         ret = cmd_check_keys(&inv, argv[2]);

@@ -33,6 +33,10 @@ typedef struct engine_init_flags {
     uint32_t screenshot_ticks[MAX_TEST_SCREENSHOTS]; // --screenshot-at: arena ticks to capture (tests)
     int screenshot_count;                            // number of --screenshot-at ticks
     path screenshot_dir;                             // --screenshot-dir: where captured PNGs go
+    int scene_tour_ticks;                            // --scene-tour: show every scene this many static ticks (tests)
+    bool benchmark;                                  // --benchmark: print frame time statistics at exit
+    path hd_pack;                                    // --hd-pack: compiled HD pack folder (OpenGL3-HD)
+    int hd_render_height;                            // --hd-render-height: HD layer height, 0 = viewport (OpenGL3-HD)
 } engine_init_flags;
 
 int engine_init(const engine_init_flags *init_flags); // Init window, audiodevice, etc.
