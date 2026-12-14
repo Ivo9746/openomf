@@ -4,6 +4,7 @@
 #include "game/gui/text/text.h"
 #include "game/protos/object.h"
 #include "utils/list.h"
+#include "video/enums.h"
 #include "video/surface.h"
 #include <stdbool.h>
 #include <stdlib.h>
@@ -47,7 +48,7 @@ void chr_score_set_pos(chr_score *score, int x, int y, int direction);
 unsigned int chr_score_get_num_texts(chr_score *score);
 void chr_score_free(chr_score *score);
 void chr_score_tick(chr_score *score);
-void chr_score_render(chr_score *score, bool render_total_points);
+void chr_score_render(chr_score *score, bool render_total_points, video_anchor anchor);
 int chr_score_onscreen(chr_score *score);
 float chr_score_get_difficulty_multiplier(chr_score *score);
 

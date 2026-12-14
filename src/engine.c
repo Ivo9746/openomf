@@ -43,8 +43,8 @@ static render_snapshot_buffer snapshots;
 int engine_init(const engine_init_flags *init_flags) {
     const settings *setting = settings_get();
 
-    const int w = setting->video.screen_w;
-    const int h = setting->video.screen_h;
+    const int w = init_flags->window_w > 0 ? init_flags->window_w : setting->video.screen_w;
+    const int h = init_flags->window_h > 0 ? init_flags->window_h : setting->video.screen_h;
     const int fs = setting->video.fullscreen;
     const int vsync = setting->video.vsync;
     const int aspect = setting->video.aspect;
@@ -85,6 +85,7 @@ int engine_init(const engine_init_flags *init_flags) {
         path_append(&hd_dir, "hd");
     }
     hd_pack_configure(path_c(&hd_dir), setting->video.hd_art != 0, init_flags->hd_render_height);
+    hd_pack_configure_widescreen(init_flags->widescreen || setting->video.widescreen != 0);
 
     // Initialize everything.
     video_scan_renderers();

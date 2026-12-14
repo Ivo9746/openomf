@@ -9,6 +9,7 @@
 #include "utils/rect.h"
 #include <stdbool.h>
 
+#include "video/enums.h"
 #include "video/surface.h"
 
 #define NATIVE_W 320 ///< Native game resolution width
@@ -106,6 +107,34 @@ void video_move_target(int x, int y);
  * @param y Destination Y
  */
 void video_draw(const surface *src_surface, int x, int y);
+
+/**
+ * @brief Draw the scene's 320x200 background image at (0, 0)
+ *
+ * Same as video_draw(background, 0, 0), but a widescreen renderer also fills the area beside the playfield with it.
+ *
+ * @param background Background surface
+ */
+void video_draw_background(const surface *background);
+
+/**
+ * @brief Say where the following draws belong in a widescreen view
+ *
+ * Reset to VIDEO_ANCHOR_PLAYFIELD by video_render_prepare(). Renderers without widescreen ignore it.
+ *
+ * @param anchor Playfield, or HUD at the left edge, the middle or the right edge
+ */
+void video_set_anchor(video_anchor anchor);
+
+/**
+ * @brief As video_set_anchor(), but move left or right anchored draws only part of the way to the edge
+ *
+ * For HUD that travels between the playfield and the edge, such as score texts flying to the score.
+ *
+ * @param anchor Anchor
+ * @param amount 0 = where the playfield is, 1 = at the edge
+ */
+void video_set_anchor_amount(video_anchor anchor, float amount);
 
 /**
  * @brief Render a sprite using palette remapping

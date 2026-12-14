@@ -100,8 +100,10 @@ foreach(_tick ${TICKS})
         string(APPEND _failures "  ${_name}: no golden image\n")
         continue()
     endif()
+    # imgdiff reads a copy: long checkout paths can pass the Windows path limit, which CMake handles but imgdiff not.
+    file(COPY "${GOLDEN_DIR}/${_name}" DESTINATION "${WORK_DIR}/golden")
     execute_process(
-        COMMAND "${IMGDIFF}" "${GOLDEN_DIR}/${_name}" "${_shot}" "${WORK_DIR}/shots/diff-${_name}"
+        COMMAND "${IMGDIFF}" "${WORK_DIR}/golden/${_name}" "${_shot}" "${WORK_DIR}/shots/diff-${_name}"
         RESULT_VARIABLE _diff_result
         OUTPUT_VARIABLE _diff_output
         ERROR_VARIABLE _diff_output)

@@ -117,6 +117,9 @@ When the original game data is available (`-DOMF_TEST_ASSETS=/path/to/openomf-as
   `rectests/screenshots-hd/`. `tour.scenes` shows every scene (`--scene-tour`) in Original, Original+ and HD mode;
   Original+ must equal Original. Set `OMF_UPDATE_GOLDENS=1` to rewrite the HD goldens. See
   `docs/hd-remaster/14-phase4-results.md`.
+- `shot-wide.<NAME>` (labels `shot` and `wide`, only with Mesa): OpenGL3-HD without a pack, with `--widescreen
+  --window=640x360` (16:9), against `rectests/screenshots-wide/<NAME>/`. `tour.scenes` also runs the scene tour in
+  widescreen against `rectests/screenshots-wide/tour/`. See `docs/hd-remaster/15-phase5-results.md`.
 
 The screenshot tests need Mesa's software rasterizer (llvmpipe), so the images do not depend on the GPU or
 its driver. The test refuses to compare when the log shows any other GL renderer.

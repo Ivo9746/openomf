@@ -166,6 +166,11 @@ static void hd_art_toggled(component *c, void *userdata, int pos) {
     video_reinit_renderer();
 }
 
+// OpenGL3-HD: widescreen arenas on or off, applied from the next frame.
+static void widescreen_toggled(component *c, void *userdata, int pos) {
+    hd_pack_configure_widescreen(pos != 0);
+}
+
 void menu_video_done(component *c, void *u) {
     scene *s = u;
     video_menu_data *local = menu_get_userdata(component_get_parent(c));
@@ -310,10 +315,6 @@ component *menu_video_create(scene *s) {
                                                     &setting->video.vsync, offon_opts, 2));
     menu_attach(menu, textselector_create_bind_opts("ASPECT", "Video aspect ratio. Original game is 4:3.", NULL, NULL,
                                                     &setting->video.aspect, aspect_opts, 2));
-    menu_attach(menu, textselector_create_bind_opts("HD ART",
-                                                    "With the OpenGL3-HD renderer: draw HD art from the HD pack. Off "
-                                                    "shows the original sprites.",
-                                                    hd_art_toggled, NULL, &setting->video.hd_art, offon_opts, 2));
     menu_attach(menu, textselector_create_bind_opts("FULLSCREEN", "Run the game in a fullscreen window.", NULL, NULL,
                                                     &setting->video.fullscreen, offon_opts, 2));
 
@@ -324,5 +325,30 @@ component *menu_video_create(scene *s) {
     menu_set_userdata(menu, local);
     menu_set_free_cb(menu, menu_video_free);
     menu_set_submenu_done_cb(menu, menu_video_submenu_done);
+    return menu;
+}
+
+static void menu_hd_done(component *c, void *userdata) {
+    menu_finish(component_get_parent(c));
+}
+
+// OpenGL3-HD options. A menu of their own: the video menu has no room for more rows.
+component *menu_hd_create(scene *s) {
+    const char *offon_opts[] = {"OFF", "ON"};
+    settings *setting = settings_get();
+    component *menu = menu_create();
+    menu_attach(menu, label_create_title("HD OPTIONS"));
+    menu_attach(menu, filler_create());
+    menu_attach(menu, textselector_create_bind_opts("HD ART",
+                                                    "With the OpenGL3-HD renderer: draw HD art from the HD pack. Off "
+                                                    "shows the original sprites.",
+                                                    hd_art_toggled, NULL, &setting->video.hd_art, offon_opts, 2));
+    component *wide =
+        textselector_create_bind_opts("WIDESCREEN",
+                                      "With the OpenGL3-HD renderer and 4:3 aspect: the arenas fill a "
+                                      "wider window, up to 21:9. Menus stay 4:3.",
+                                      widescreen_toggled, NULL, &setting->video.widescreen, offon_opts, 2);
+    menu_attach(menu, wide);
+    menu_attach(menu, button_create("DONE", "Back to configuration.", false, false, menu_hd_done, s));
     return menu;
 }

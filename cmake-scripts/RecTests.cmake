@@ -225,6 +225,25 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
                 "-DGAME_ARGS=--hd-pack=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-plus.${_name}/no-pack"
                 -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
         set_tests_properties("shot-plus.${_name}" PROPERTIES LABELS "shot" TIMEOUT 300)
+
+        # Widescreen (docs/hd-remaster/15-phase5-results.md): Original+ in a 16:9 window. The playfield is clipped to
+        # 320x200, the background mirrored beside it, the HUD at the edges. Golden 16:9 images, unchanged trace.
+        set(_wide_work "${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-wide.${_name}")
+        add_test(NAME "shot-wide.${_name}"
+            COMMAND ${CMAKE_COMMAND}
+                "-DOPENOMF=$<TARGET_FILE:openomf>"
+                "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                "-DREC=${CMAKE_SOURCE_DIR}/rectests/${_name}.REC"
+                "-DTICKS=${_parts}"
+                "-DGOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-wide/${_name}"
+                "-DTRACE_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_name}.trace"
+                "-DWORK_DIR=${_wide_work}"
+                "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                "-DRENDERER=OpenGL3-HD"
+                "-DGAME_ARGS=--hd-pack=${_wide_work}/no-pack$<SEMICOLON>--widescreen$<SEMICOLON>--window=640x360"
+                -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
+        set_tests_properties("shot-wide.${_name}" PROPERTIES LABELS "shot;wide" TIMEOUT 300)
     endforeach()
 
     # HD mode with the placeholder pack of every game file: golden HD images, and every scene in all three modes.
@@ -260,10 +279,11 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
                 "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/tour.scenes"
                 "-DHD_PACK=${CMAKE_BINARY_DIR}/hd-$<CONFIG>/atlas-2x"
                 "-DHD_GOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-hd/tour"
+                "-DWIDE_GOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-wide/tour"
                 "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
                 -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunSceneTour.cmake")
         set_tests_properties("tour.scenes" PROPERTIES LABELS "shot;hd" TIMEOUT 900 FIXTURES_REQUIRED hd_pack_2x)
     endif()
     list(LENGTH _shot_recs _shot_count)
-    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+ tests) are enabled")
+    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+ and widescreen tests) are enabled")
 endif()

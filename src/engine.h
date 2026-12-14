@@ -37,6 +37,9 @@ typedef struct engine_init_flags {
     bool benchmark;                                  // --benchmark: print frame time statistics at exit
     path hd_pack;                                    // --hd-pack: compiled HD pack folder (OpenGL3-HD)
     int hd_render_height;                            // --hd-render-height: HD layer height, 0 = viewport (OpenGL3-HD)
+    bool widescreen;                                 // --widescreen: widescreen arenas (OpenGL3-HD), over the setting
+    int window_w;                                    // --window: window size over the setting, 0 = setting (tests)
+    int window_h;
 } engine_init_flags;
 
 int engine_init(const engine_init_flags *init_flags); // Init window, audiodevice, etc.

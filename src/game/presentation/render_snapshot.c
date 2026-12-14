@@ -40,6 +40,7 @@ bool snap_object_from_object(snap_object *dst, const object *src) {
     dst->pal_offset = src->pal_offset;
     dst->pal_limit = src->pal_limit;
     dst->casts_shadow = src->cast_shadow;
+    dst->anchor = src->hud_anchor;
     return true;
 }
 

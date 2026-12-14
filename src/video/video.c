@@ -151,6 +151,8 @@ static bool find_best_renderer(void) {
  * @return true if a renderer was found, false if no renderer is available
  */
 static bool video_find_renderer(const char *try_name) {
+    // Optional callbacks of the previous renderer must not stay behind.
+    memset(&current_renderer, 0, sizeof(renderer));
     if(try_name != NULL && strlen(try_name) > 0) {
         if(hunt_renderer_by_name(try_name)) {
             log_info("Found configured renderer '%s'!", current_renderer.get_name());
@@ -278,6 +280,24 @@ void video_draw_size(const surface *src_surface, int x, int y, int w, int h) {
 void video_draw(const surface *src_surface, int x, int y) {
     irect dst = irect_create(x, y, src_surface->render_w, src_surface->render_h);
     draw_args(src_surface, &dst, 0, 0, 0, 255, 255, 0, 0);
+}
+
+void video_draw_background(const surface *background) {
+    if(current_renderer.draw_background != NULL) {
+        current_renderer.draw_background(current_renderer.ctx, background);
+        return;
+    }
+    video_draw(background, 0, 0);
+}
+
+void video_set_anchor(video_anchor anchor) {
+    video_set_anchor_amount(anchor, 1.0f);
+}
+
+void video_set_anchor_amount(video_anchor anchor, float amount) {
+    if(current_renderer.set_anchor != NULL) {
+        current_renderer.set_anchor(current_renderer.ctx, anchor, amount);
+    }
 }
 
 void video_draw_remap(const surface *src_surface, int x, int y, int remap_offset, int remap_rounds,

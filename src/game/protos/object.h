@@ -138,6 +138,8 @@ struct object_t {
     int16_t halt_ticks;
     uint8_t stride;
     uint8_t cast_shadow;
+    // Presentation only (video_anchor): HUD objects such as round tokens stay at their edge of a widescreen view.
+    uint8_t hud_anchor;
     int o_shadow_correction;
 
     player_sprite_state sprite_state;

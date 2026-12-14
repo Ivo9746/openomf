@@ -129,6 +129,31 @@ bool object_array_get_batch(const object_array *array, object_array_batch *state
     return true;
 }
 
+void object_array_begin_at(const object_array *array, object_array_batch *state, int start) {
+    state->start = start;
+    state->end = start;
+    state->mode = (start < array->item_count) ? array->modes[start] : MODE_SET;
+}
+
+bool object_array_get_batch_until(const object_array *array, object_array_batch *state, object_array_blend_mode *mode,
+                                  int limit) {
+    if(limit > array->item_count) {
+        limit = array->item_count;
+    }
+    if(state->end >= limit) {
+        return false;
+    }
+    state->start = state->end;
+    while(state->end < limit && array->modes[state->end] == state->mode) {
+        state->end++;
+    }
+    *mode = state->mode;
+    if(state->end < array->item_count) {
+        state->mode = array->modes[state->end];
+    }
+    return true;
+}
+
 void object_array_bind(const object_array *array) {
     vao_use(array->vao_id);
 }

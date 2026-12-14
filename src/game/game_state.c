@@ -689,14 +689,15 @@ void game_state_build_snapshot(game_state *gs, render_snapshot *snapshot) {
  */
 void game_state_render_snapshot(game_state *gs, const render_snapshot *snapshot) {
     // Render scene background
-    video_draw(snapshot->background, 0, 0);
+    video_draw_background(snapshot->background);
     scene_render(gs->sc);
 
     const size_t allocations = omf_allocation_count();
     classic_render_objects(snapshot);
     presentation_trace_add_allocations(omf_allocation_count() - allocations);
 
-    // Render scene overlay (menus, etc.)
+    // Render scene overlay (menus, etc.). In a widescreen view it is not clipped to the playfield.
+    video_set_anchor(VIDEO_ANCHOR_CENTER);
     scene_render_overlay(gs->sc);
 }
 
@@ -712,6 +713,9 @@ void game_state_render(game_state *gs) {
 unsigned game_state_get_framebuffer_options(game_state *gs) {
     if(gs->this_id == SCENE_CREDITS) {
         return FBUFOPT_CREDITS;
+    }
+    if(scene_is_arena(gs->sc)) {
+        return FBUFOPT_WIDE;
     }
 
     return 0;

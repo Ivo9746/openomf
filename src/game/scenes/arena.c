@@ -1470,35 +1470,42 @@ void arena_render_overlay(scene *scene) {
         obj[i] = game_state_find_object(scene->gs, game_player_get_har_obj_id(player[i]));
     }
     if(obj[0] != NULL && obj[1] != NULL) {
+        // Each player's HUD stays at that player's edge of a widescreen view (same drawing order as always).
         //  Render progress bar components
         for(int i = 0; i < 2; i++) {
+            video_set_anchor(i == 0 ? VIDEO_ANCHOR_LEFT : VIDEO_ANCHOR_RIGHT);
             component_render(local->health_bars[i]);
             component_render(local->endurance_bars[i]);
         }
 
         // Render HAR and pilot names
+        video_set_anchor(VIDEO_ANCHOR_LEFT);
         text_draw(local->player_name[0], 4, 18);
         text_draw(local->player_har[0], 4, 25);
         if(player[1]->pilot) {
+            video_set_anchor(VIDEO_ANCHOR_RIGHT);
             text_draw(local->player_name[1], 161, 18);
             text_draw(local->player_har[1], 161, 25);
         }
 
         // Render score stuff
-        chr_score_render(game_player_get_score(player[0]), game_player_get_selectable(player[0]));
-        chr_score_render(game_player_get_score(player[1]), game_player_get_selectable(player[1]));
+        chr_score_render(game_player_get_score(player[0]), game_player_get_selectable(player[0]), VIDEO_ANCHOR_LEFT);
+        chr_score_render(game_player_get_score(player[1]), game_player_get_selectable(player[1]), VIDEO_ANCHOR_RIGHT);
 
         // render ping, if player is networked
         if(player[0]->ctrl->type == CTRL_TYPE_NETWORK) {
             snprintf(buf, 40, "ping %d", player[0]->ctrl->rtt / 2);
             text_set_from_c(local->player_ping[0], buf);
+            video_set_anchor(VIDEO_ANCHOR_LEFT);
             text_draw(local->player_ping[0], 5, 40);
         }
         if(player[1]->ctrl->type == CTRL_TYPE_NETWORK) {
             snprintf(buf, 40, "ping %d", player[1]->ctrl->rtt / 2);
             text_set_from_c(local->player_ping[1], buf);
+            video_set_anchor(VIDEO_ANCHOR_RIGHT);
             text_draw(local->player_ping[1], 160, 40);
         }
+        video_set_anchor(VIDEO_ANCHOR_CENTER);
     }
 
     // Render menu (if visible)
@@ -1853,6 +1860,7 @@ int arena_create(scene *scene) {
             object *portrait = omf_calloc(1, sizeof(object));
             if(i == 0) {
                 object_create(portrait, scene->gs, vec2i_create(107, 5), vec2pt_create(0, 0));
+                portrait->hud_anchor = VIDEO_ANCHOR_LEFT;
                 sprite *sp = omf_calloc(1, sizeof(sprite));
                 sprite_create(sp, player->pilot->photo, -1);
                 portrait->x_percent = 0.70f;
@@ -1864,6 +1872,7 @@ int arena_create(scene *scene) {
                 game_state_add_object(scene->gs, portrait, RENDER_LAYER_TOP, 0, 0);
             } else {
                 object_create(portrait, scene->gs, vec2i_create(213, 5), vec2pt_create(0, 0));
+                portrait->hud_anchor = VIDEO_ANCHOR_RIGHT;
                 sprite *sp = omf_calloc(1, sizeof(sprite));
                 sprite_create(sp, player->pilot->photo, -1);
                 portrait->x_percent = 0.70f;
@@ -1887,6 +1896,7 @@ int arena_create(scene *scene) {
                     }
                     animation *ani = &bk_get_info(scene->bk_data, 27)->ani;
                     object_create(round_token, scene->gs, vec2i_create(xoff, 8), vec2pt_create(0, 0));
+                    round_token->hud_anchor = i == 0 ? VIDEO_ANCHOR_LEFT : VIDEO_ANCHOR_RIGHT;
                     local->player_rounds[i][j] = round_token->id;
                     object_set_animation(round_token, ani);
                     object_select_sprite(round_token, 1);

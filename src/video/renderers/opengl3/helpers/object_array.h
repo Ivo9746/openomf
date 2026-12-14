@@ -29,6 +29,10 @@ void object_array_finish(object_array *array);
 void object_array_begin(const object_array *array, object_array_batch *state);
 bool object_array_get_batch(const object_array *array, object_array_batch *state, object_array_blend_mode *mode);
 void object_array_draw(const object_array *array, object_array_batch *state);
+// Batches of a part of the array only: begin at item start, stop before item limit.
+void object_array_begin_at(const object_array *array, object_array_batch *state, int start);
+bool object_array_get_batch_until(const object_array *array, object_array_batch *state, object_array_blend_mode *mode,
+                                  int limit);
 // Bind the array's vertex layout again (for renderers that draw with other vertex arrays in between).
 void object_array_bind(const object_array *array);
 void object_array_add(object_array *array, int x, int y, int w, int h, int tx, int ty, int tw, int th, int flags,

@@ -31,6 +31,11 @@ void menu_enter_video(component *c, void *userdata) {
     menu_set_submenu(component_get_parent(c), menu_video_create(s));
 }
 
+static void menu_enter_hd(component *c, void *userdata) {
+    scene *s = userdata;
+    menu_set_submenu(component_get_parent(c), menu_hd_create(s));
+}
+
 void menu_enter_audio(component *c, void *userdata) {
     scene *s = userdata;
     menu_set_submenu(component_get_parent(c), menu_audio_create(s));
@@ -47,6 +52,8 @@ component *menu_configuration_create(scene *s) {
                                     false, menu_enter_input_2, s));
     menu_attach(menu, button_create("VIDEO OPTIONS", "Various options for visual effects and detail levels.", false,
                                     false, menu_enter_video, s));
+    menu_attach(menu, button_create("HD OPTIONS", "HD art and widescreen, for the OpenGL3-HD renderer.", false, false,
+                                    menu_enter_hd, s));
     menu_attach(menu, button_create("AUDIO OPTIONS", "Various options for audio effects and volume.", false, false,
                                     menu_enter_audio, s));
     menu_attach(menu, button_create("DONE", "Leave configuration.", false, false, menu_config_done, NULL));

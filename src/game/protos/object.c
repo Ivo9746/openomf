@@ -35,6 +35,7 @@ void object_create(object *obj, game_state *gs, vec2i pos, vec2pt vel) {
     obj->horizontal_velocity_modifier = obj->vertical_velocity_modifier = FIXEDPT_ONE;
     obj->direction = OBJECT_FACE_RIGHT;
     obj->wall_collision = WALL_HIT_NONE;
+    obj->hud_anchor = 0; // VIDEO_ANCHOR_PLAYFIELD
     obj->y_percent = 1.0;
     obj->x_percent = 1.0;
 

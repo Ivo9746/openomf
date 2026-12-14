@@ -1,13 +1,15 @@
 # Scene tour test for the renderers. Invoked by CTest through RecTests.cmake:
 #   cmake -DOPENOMF=<exe> -DIMGDIFF=<exe> -DRESOURCE_DIR=<dir> -DWORK_DIR=<dir> -DHD_PACK=<dir> -DHD_GOLDEN_DIR=<dir>
-#         [-DMESA_DIR=<dir>] -P RunSceneTour.cmake
+#         -DWIDE_GOLDEN_DIR=<dir> [-DMESA_DIR=<dir>] -P RunSceneTour.cmake
 # Shows every scene (--scene-tour) on Mesa llvmpipe three times and captures each one:
 #   1. OpenGL3 (Original)
 #   2. OpenGL3-HD without a pack (Original+): every capture must equal run 1 pixel for pixel
 #   3. OpenGL3-HD with HD_PACK (HD): every scene must render with HD art; captures are compared with HD_GOLDEN_DIR
-# Set OMF_UPDATE_GOLDENS=1 to (re)write the HD golden images instead of comparing.
+#   4. OpenGL3-HD without a pack, widescreen, in a 16:9 window: arenas wide, other scenes 4:3; compared with
+#      WIDE_GOLDEN_DIR
+# Set OMF_UPDATE_GOLDENS=1 to (re)write the HD and widescreen golden images instead of comparing.
 
-foreach(_var OPENOMF IMGDIFF RESOURCE_DIR WORK_DIR HD_PACK HD_GOLDEN_DIR)
+foreach(_var OPENOMF IMGDIFF RESOURCE_DIR WORK_DIR HD_PACK HD_GOLDEN_DIR WIDE_GOLDEN_DIR)
     if(NOT DEFINED ${_var})
         message(FATAL_ERROR "RunSceneTour.cmake: ${_var} is not set")
     endif()
@@ -68,6 +70,7 @@ endfunction()
 run_tour(original --force-renderer=OpenGL3)
 run_tour(original_plus --force-renderer=OpenGL3-HD "--hd-pack=${WORK_DIR}/no-pack")
 run_tour(hd --force-renderer=OpenGL3-HD "--hd-pack=${HD_PACK}")
+run_tour(wide --force-renderer=OpenGL3-HD "--hd-pack=${WORK_DIR}/no-pack" --widescreen --window=640x360)
 
 set(_failures "")
 file(GLOB _shots RELATIVE "${WORK_DIR}/original/shots" "${WORK_DIR}/original/shots/*.png")
@@ -89,28 +92,44 @@ list(LENGTH _loaded _loaded_count)
 if(_loaded_count LESS 10)
     string(APPEND _failures "  HD: only ${_loaded_count} texture arrays were loaded (${_loaded})\n")
 endif()
-foreach(_name ${_shots})
-    set(_shot "${WORK_DIR}/hd/shots/${_name}")
-    if("$ENV{OMF_UPDATE_GOLDENS}" STREQUAL "1")
-        file(MAKE_DIRECTORY "${HD_GOLDEN_DIR}")
-        file(COPY "${_shot}" DESTINATION "${HD_GOLDEN_DIR}")
-        continue()
-    endif()
-    if(NOT EXISTS "${HD_GOLDEN_DIR}/${_name}")
-        string(APPEND _failures "  HD ${_name}: no golden image\n")
-        continue()
-    endif()
-    execute_process(
-        COMMAND "${IMGDIFF}" "${HD_GOLDEN_DIR}/${_name}" "${_shot}" "${WORK_DIR}/hd/shots/diff-${_name}"
-        RESULT_VARIABLE _diff_result
-        OUTPUT_VARIABLE _diff_output
-        ERROR_VARIABLE _diff_output)
-    if(NOT _diff_result EQUAL 0)
-        string(APPEND _failures "  HD ${_name}: ${_diff_output}")
-    endif()
-endforeach()
+# Compares the captures of a run with golden images (or writes them with OMF_UPDATE_GOLDENS=1).
+function(compare_with_goldens run label golden_dir)
+    set(_run_failures "")
+    foreach(_name ${_shots})
+        set(_shot "${WORK_DIR}/${run}/shots/${_name}")
+        if("$ENV{OMF_UPDATE_GOLDENS}" STREQUAL "1")
+            file(MAKE_DIRECTORY "${golden_dir}")
+            file(COPY "${_shot}" DESTINATION "${golden_dir}")
+            continue()
+        endif()
+        if(NOT EXISTS "${golden_dir}/${_name}")
+            string(APPEND _run_failures "  ${label} ${_name}: no golden image\n")
+            continue()
+        endif()
+        # imgdiff reads a copy: long checkout paths can pass the Windows path limit (CMake handles them).
+        file(COPY "${golden_dir}/${_name}" DESTINATION "${WORK_DIR}/${run}/golden")
+        execute_process(
+            COMMAND "${IMGDIFF}" "${WORK_DIR}/${run}/golden/${_name}" "${_shot}" "${WORK_DIR}/${run}/shots/diff-${_name}"
+            RESULT_VARIABLE _diff_result
+            OUTPUT_VARIABLE _diff_output
+            ERROR_VARIABLE _diff_output)
+        if(NOT _diff_result EQUAL 0)
+            string(APPEND _run_failures "  ${label} ${_name}: ${_diff_output}")
+        endif()
+    endforeach()
+    set(_failures "${_failures}${_run_failures}" PARENT_SCOPE)
+endfunction()
+
+compare_with_goldens(hd HD "${HD_GOLDEN_DIR}")
+
+# Widescreen: the arenas are wide, the other scenes 4:3
+if(NOT wide_log MATCHES "widescreen view, [0-9]+ units beside the playfield")
+    string(APPEND _failures "  Widescreen: no arena was shown wide\n")
+endif()
+compare_with_goldens(wide Widescreen "${WIDE_GOLDEN_DIR}")
 
 if(NOT _failures STREQUAL "")
     message(FATAL_ERROR "Scene tour differences:\n${_failures}Captures are in ${WORK_DIR}")
 endif()
-message(STATUS "Scene tour: ${_tour_shots} scenes, Original+ equals Original, HD loaded ${_loaded_count} arrays")
+message(STATUS "Scene tour: ${_tour_shots} scenes, Original+ equals Original, HD loaded ${_loaded_count} arrays, "
+               "widescreen as before")

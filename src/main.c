@@ -90,6 +90,9 @@ int main(int argc, char *argv[]) {
         arg_file0(NULL, "hd-pack", "<dir>", "Compiled HD pack folder for the OpenGL3-HD renderer");
     struct arg_int *hd_render_height =
         arg_int0(NULL, "hd-render-height", "<pixels>", "OpenGL3-HD: draw the HD layer at this height (benchmarks)");
+    struct arg_lit *widescreen =
+        arg_lit0(NULL, "widescreen", "OpenGL3-HD: widescreen arenas, whatever the setting says");
+    struct arg_str *window = arg_str0(NULL, "window", "<w>x<h>", "Window size, whatever the settings say (tests)");
     struct arg_end *end = arg_end(30);
     void *argtable[] = {help,
                         vers,
@@ -119,6 +122,8 @@ int main(int argc, char *argv[]) {
                         benchmark,
                         hd_pack,
                         hd_render_height,
+                        widescreen,
+                        window,
                         end};
     const char *progname = "openomf";
 
@@ -286,6 +291,18 @@ int main(int argc, char *argv[]) {
             goto exit_0;
         }
         init_flags.hd_render_height = hd_render_height->ival[0];
+    }
+    init_flags.widescreen = widescreen->count > 0;
+    if(window->count > 0) {
+        int ww = 0, wh = 0;
+        char rest = 0;
+        if(sscanf(window->sval[0], "%dx%d%c", &ww, &wh, &rest) != 2 || ww < 320 || wh < 200 || ww > 16384 ||
+           wh > 16384) {
+            fprintf(stderr, "--window needs a size like 1280x720, at least 320x200\n");
+            goto exit_0;
+        }
+        init_flags.window_w = ww;
+        init_flags.window_h = wh;
     }
 #endif // defined(USE_ARGTABLE)
 

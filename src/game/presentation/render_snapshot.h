@@ -57,6 +57,7 @@ typedef struct snap_object {
     uint8_t pal_offset;
     uint8_t pal_limit;
     bool casts_shadow;
+    uint8_t anchor; ///< video_anchor: playfield, or HUD at an edge of a widescreen view
 } snap_object;
 
 typedef struct snap_hud_player {

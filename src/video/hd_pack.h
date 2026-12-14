@@ -40,6 +40,14 @@ bool hd_pack_configured_enabled(void);
 int hd_pack_configured_render_height(void);
 
 /**
+ * @brief Widescreen for the HD renderer: in the arenas, fill the window up to 21:9 instead of showing 4:3.
+ *
+ * Read every frame, so it applies at once. Only with the 4:3 aspect setting; other scenes stay 4:3.
+ */
+void hd_pack_configure_widescreen(bool widescreen);
+bool hd_pack_configured_widescreen(void);
+
+/**
  * @brief Open a compiled pack: read and check atlas.tsv. Texture arrays are read later, on demand.
  * @return The pack, or NULL (logged) when the folder has no valid atlas.tsv.
  */

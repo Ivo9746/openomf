@@ -4,6 +4,7 @@
 #include "utils/c_string_util.h"
 #include "utils/log.h"
 #include "video/surface.h"
+#include "video/video.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -178,7 +179,9 @@ void chr_score_tick(chr_score *score) {
     }
 }
 
-void chr_score_render(chr_score *score, bool render_total_points) {
+// The caller anchors the score at its edge of a widescreen view (video_set_anchor).
+void chr_score_render(chr_score *score, bool render_total_points, video_anchor anchor) {
+    video_set_anchor(anchor);
     if(render_total_points) {
         // Correct x position by text object width
         int x_correction = score->direction == OBJECT_FACE_LEFT ? 155 : 0;
@@ -201,6 +204,8 @@ void chr_score_render(chr_score *score, bool render_total_points) {
         } else {
             pos = interpolate(vec2i_create(score->x - text_get_layout_width(t->text), score->y), t->start, t->position);
         }
+        // Flying from the playfield to the score: move to the edge along the way.
+        video_set_anchor_amount(anchor, 1.0f - t->position);
         text_draw(t->text, pos.x, pos.y);
         lastage = t->age;
     }

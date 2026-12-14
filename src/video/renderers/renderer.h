@@ -4,6 +4,7 @@
 #include "utils/rect.h"
 #include <stdbool.h>
 
+#include "video/enums.h"
 #include "video/surface.h"
 
 typedef struct renderer renderer;
@@ -63,6 +64,10 @@ typedef void (*signal_scene_change_fn)(void *ctx);
 typedef void (*signal_draw_atlas_fn)(void *ctx, bool toggle);
 typedef void (*clear_sprite_cache_fn)(void *ctx);
 
+// Widescreen, optional (NULL): draw_background falls back to draw_surface at (0, 0), set_anchor is ignored.
+typedef void (*draw_background_fn)(void *ctx, const surface *src_surface);
+typedef void (*set_anchor_fn)(void *ctx, video_anchor anchor, float amount);
+
 struct renderer {
     get_availability_fn get_availability;
     get_description_fn get_description;
@@ -90,6 +95,9 @@ struct renderer {
     signal_scene_change_fn signal_scene_change;
     signal_draw_atlas_fn signal_draw_atlas;
     clear_sprite_cache_fn clear_sprite_cache;
+
+    draw_background_fn draw_background;
+    set_anchor_fn set_anchor;
 
     void *ctx;
 };

@@ -5,5 +5,6 @@
 #include "game/protos/scene.h"
 
 component *menu_video_create(scene *s);
+component *menu_hd_create(scene *s); // OpenGL3-HD options: HD art, widescreen
 
 #endif // MENU_VIDEO_H

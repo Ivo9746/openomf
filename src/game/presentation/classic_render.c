@@ -67,6 +67,7 @@ void classic_render_object(const snap_object *obj) {
         options |= SPRITE_INDEX_ADD;
     }
 
+    video_set_anchor((video_anchor)obj->anchor);
     video_draw_full(obj->surface, x, y, w, h, remap_offset, remap_rounds, obj->pal_offset, obj->pal_limit, opacity,
                     flip_mode, options);
 }
@@ -93,6 +94,7 @@ void classic_render_shadow(const snap_object *obj) {
     y += ((obj->sprite_pos.y + correction_y) * obj->y_percent) / 4;
 
     // Draw the shadow, using the texture data to determine which remap to use (uses the first four remaps)
+    video_set_anchor((video_anchor)obj->anchor);
     video_draw_full(obj->surface, x, y, w, h, -1, 1, 0, 0, obj->opacity, flip_mode, SPRITE_SHADOW);
 }
 

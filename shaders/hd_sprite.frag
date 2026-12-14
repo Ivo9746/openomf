@@ -18,6 +18,7 @@ uniform sampler2DArray hd_albedo; // premultiplied HD art
 uniform sampler2DArray hd_mask;   // colormask: R, G, B = primary, secondary, tertiary pilot colour
 uniform float hd_page;            // width and height of a layer of the HD arrays
 uniform vec2 scale;               // framebuffer pixels per 320x200 unit
+uniform int origin_x;             // units left of the playfield in a widescreen view (0 at 4:3)
 
 layout (location = 0, index = 0) out vec4 color;
 layout (location = 0, index = 1) out vec4 factor;
@@ -56,8 +57,9 @@ int original_index(ivec2 texel) {
 
 void draw_original() {
     // The 320x200 pixel this fragment belongs to (framebuffer rows count from the bottom, like the classic FBO).
+    // fb counts from the left of the view, as gl_FragCoord does in the classic pass (for noise()).
     vec2 fb = floor(gl_FragCoord.xy / scale);
-    ivec2 at = ivec2(int(fb.x), 199 - int(fb.y));
+    ivec2 at = ivec2(int(fb.x) - origin_x, 199 - int(fb.y));
     ivec2 d0 = ivec2(dst.xy);
     ivec2 dsize = ivec2(dst.zw);
     if(any(lessThan(at, d0)) || any(greaterThanEqual(at, d0 + dsize))) {

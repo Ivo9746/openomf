@@ -53,8 +53,9 @@ typedef struct {
     int instant_console;
     int crossfade_on;
     int fb_scale;
-    int hd_art;    // OpenGL3-HD: draw HD art from the pack (off: Original+)
-    char *hd_pack; // OpenGL3-HD: compiled HD pack folder ("": the "hd" folder in the resource folder)
+    int hd_art;     // OpenGL3-HD: draw HD art from the pack (off: Original+)
+    char *hd_pack;  // OpenGL3-HD: compiled HD pack folder ("": the "hd" folder in the resource folder)
+    int widescreen; // OpenGL3-HD: arenas fill the window up to 21:9 (with the 4:3 aspect setting)
 } settings_video;
 
 typedef struct {

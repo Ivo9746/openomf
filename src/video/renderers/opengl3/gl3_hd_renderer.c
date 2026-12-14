@@ -17,6 +17,11 @@
  *    pixel (classic versus plain).
  *
  * The simulation is never touched: HD art is looked up by the fingerprint of the original image being drawn.
+ *
+ * Widescreen (arenas only, FBUFOPT_WIDE): the view is 320 + 2E units wide, E units beside the playfield on each
+ * side (E fits the window, at most 21:9). The background is mirrored into the side areas, playfield draws are
+ * clipped to the 320x200 playfield so that nothing from the game shows beside it, and HUD draws are moved to
+ * their edge of the view (video_set_anchor). Every pass then works on the wider view.
  */
 
 #include "video/renderers/opengl3/gl3_hd_renderer.h"
@@ -63,21 +68,30 @@
 #define MAX_RUNS 512
 #define HD_TEXTURE_IDLE_FRAMES 600 // free HD texture arrays unused for this many frames
 #define GUID_CACHE_LIMIT 65536
-#define HD_MAX_MIP_LEVEL 1 // the pack's 2-texel gutter keeps mip level 1 clean
+#define HD_MAX_MIP_LEVEL 1     // the pack's 2-texel gutter keeps mip level 1 clean
+#define MAX_SEGMENTS 256       // runs of draws that are clipped to the playfield, or not
+#define WIDE_MAX_EXTENSION 120 // units beside the playfield at 21:9: (240 * 21 / 9 - 320) / 2
+#define VIEW_UNITS_H 240       // 320x200 is shown at 4:3: a unit is 1.2 times as tall as it is wide
 
 typedef struct hd_instance {
-    GLfloat dst[4];   // destination rectangle in 320x200 units
-    GLfloat hd[4];    // HD art rectangle in texels; width 0 = no HD art
-    GLint src[4];     // original image rectangle in the index atlas
-    GLint params[4];  // layer, flip mode | has colormask << 2, transparent index, options
-    GLint pal[4];     // palette offset, palette limit, remap row, opacity
+    GLfloat dst[4];  // destination rectangle in 320x200 units
+    GLfloat hd[4];   // HD art rectangle in texels; width 0 = no HD art
+    GLint src[4];    // original image rectangle in the index atlas
+    GLint params[4]; // layer, flip mode | has colormask << 2, transparent index, options
+    GLint pal[4];    // palette offset, palette limit, remap row, opacity
 } hd_instance;
 
 typedef struct hd_run {
     int start;
     int count;
-    int file; // texture array the run's HD sprites use; -1 = original sprites only
+    int file;  // texture array the run's HD sprites use; -1 = original sprites only
+    bool clip; // clipped to the playfield
 } hd_run;
+
+typedef struct draw_segment {
+    int start; // first draw (object array item) of the segment
+    bool clip; // clipped to the playfield
+} draw_segment;
 
 typedef struct hd_texture {
     GLuint albedo;
@@ -144,6 +158,16 @@ typedef struct gl3_hd_context {
     GLuint debug_atlas_prog_id;
 
     video_screenshot_signal screenshot_cb;
+
+    // Widescreen
+    int view_e;              // units beside the playfield on each side; 0 = 4:3
+    video_anchor anchor;     // of the next draws
+    float anchor_amount;     // how far left and right anchored draws move to their edge (0..1)
+    bool drawing_background; // draw_background() is drawing: not clipped
+    draw_segment segments[MAX_SEGMENTS];
+    int segment_count;
+    int draw_count;         // draws in the object array this frame
+    uint64_t clipped_draws; // playfield draws that reached beside the playfield (logged at exit)
 } gl3_hd_context;
 
 static renderer_availability get_availability(void) {
@@ -339,8 +363,12 @@ static void create_instance_buffer(gl3_hd_context *ctx) {
     }
 }
 
+static int view_w(const gl3_hd_context *ctx) {
+    return NATIVE_W + 2 * ctx->view_e;
+}
+
 static void create_classic_targets(gl3_hd_context *ctx) {
-    const int fb_w = NATIVE_W * ctx->fb_scale;
+    const int fb_w = view_w(ctx) * ctx->fb_scale;
     const int fb_h = NATIVE_H * ctx->fb_scale;
     ctx->paletted_target = render_target_create(TEX_UNIT_FBO, fb_w, fb_h, GL_RGBA16, GL_RGBA, GL_NEAREST);
     ctx->classic_target = render_target_create(TEX_UNIT_CLASSIC, fb_w, fb_h, GL_RGBA8, GL_RGBA, GL_NEAREST);
@@ -353,12 +381,22 @@ static void free_classic_targets(gl3_hd_context *ctx) {
     render_target_free(&ctx->plain_target);
 }
 
+// Sprites are drawn in game units: the view goes from -E to 320 + E.
+static void bind_view_uniforms(const gl3_hd_context *ctx) {
+    GLfloat view_matrix[16];
+    ortho2d(view_matrix, (GLfloat)-ctx->view_e, (GLfloat)(NATIVE_W + ctx->view_e), NATIVE_H, 0.0f);
+    activate_program(ctx->palette_prog_id);
+    bind_uniform_4fv(ctx->palette_prog_id, "projection", view_matrix);
+    activate_program(ctx->sprite_prog_id);
+    bind_uniform_4fv(ctx->sprite_prog_id, "projection", view_matrix);
+    bind_uniform_1i(ctx->sprite_prog_id, "origin_x", ctx->view_e);
+}
+
 static void bind_program_uniforms(const gl3_hd_context *ctx) {
     GLfloat projection_matrix[16];
     ortho2d(projection_matrix, 0.0f, NATIVE_W, NATIVE_H, 0.0f);
 
     activate_program(ctx->palette_prog_id);
-    bind_uniform_4fv(ctx->palette_prog_id, "projection", projection_matrix);
     bind_uniform_1i(ctx->palette_prog_id, "atlas", TEX_UNIT_ATLAS);
     bind_uniform_1i(ctx->palette_prog_id, "remaps", TEX_UNIT_REMAPS);
 
@@ -374,7 +412,6 @@ static void bind_program_uniforms(const gl3_hd_context *ctx) {
     bind_uniform_1i(ctx->plain_prog_id, "framebuffer", TEX_UNIT_FBO);
 
     activate_program(ctx->sprite_prog_id);
-    bind_uniform_4fv(ctx->sprite_prog_id, "projection", projection_matrix);
     bind_uniform_1i(ctx->sprite_prog_id, "atlas", TEX_UNIT_ATLAS);
     bind_uniform_1i(ctx->sprite_prog_id, "remaps", TEX_UNIT_REMAPS);
     bind_uniform_1i(ctx->sprite_prog_id, "palette", TEX_UNIT_PALETTE);
@@ -392,11 +429,36 @@ static void bind_program_uniforms(const gl3_hd_context *ctx) {
     bind_uniform_4fv(ctx->debug_atlas_prog_id, "projection", projection_matrix);
     bind_uniform_1i(ctx->debug_atlas_prog_id, "palette", TEX_UNIT_PALETTE);
     bind_uniform_1i(ctx->debug_atlas_prog_id, "atlas", TEX_UNIT_ATLAS);
+
+    bind_view_uniforms(ctx);
+}
+
+// Switch between 4:3 (0) and a wider view: the classic framebuffers get the view's width.
+static void set_view_extension(gl3_hd_context *ctx, int e) {
+    if(e == ctx->view_e) {
+        return;
+    }
+    ctx->view_e = e;
+    free_classic_targets(ctx);
+    create_classic_targets(ctx);
+    bind_view_uniforms(ctx);
+    if(e > 0) {
+        log_info("HD renderer: widescreen view, %d units beside the playfield (%dx%d)", e, view_w(ctx), NATIVE_H);
+    }
+}
+
+// The widest view that fits the window, up to 21:9; 0 when the window is not wider than 4:3.
+static int wide_extension(const gl3_hd_context *ctx) {
+    if(ctx->viewport_h <= 0) {
+        return 0;
+    }
+    const int units = (int)((long long)VIEW_UNITS_H * ctx->viewport_w / ctx->viewport_h);
+    return clamp((units - NATIVE_W) / 2, 0, WIDE_MAX_EXTENSION);
 }
 
 static void delete_programs(gl3_hd_context *ctx) {
-    GLuint *programs[] = {&ctx->palette_prog_id, &ctx->rgba_prog_id,  &ctx->plain_prog_id,
-                          &ctx->sprite_prog_id,  &ctx->post_prog_id,  &ctx->debug_atlas_prog_id};
+    GLuint *programs[] = {&ctx->palette_prog_id, &ctx->rgba_prog_id, &ctx->plain_prog_id,
+                          &ctx->sprite_prog_id,  &ctx->post_prog_id, &ctx->debug_atlas_prog_id};
     for(unsigned i = 0; i < sizeof(programs) / sizeof(programs[0]); i++) {
         if(*programs[i] != 0) {
             delete_program(*programs[i]);
@@ -461,6 +523,7 @@ static bool setup_context(void *userdata, int window_w, int window_h, bool fulls
     ctx->palette = gl_palette_create(TEX_UNIT_PALETTE);
     ctx->base_palette = gl_palette_create(TEX_UNIT_BASE_PALETTE);
     ctx->remaps = remaps_create(TEX_UNIT_REMAPS);
+    ctx->view_e = 0;
     create_classic_targets(ctx);
     create_instance_buffer(ctx);
     ctx->empty_array = create_array(1, 1, NULL);
@@ -538,6 +601,10 @@ static void reset_context(void *userdata) {
 
 static void close_context(void *userdata) {
     gl3_hd_context *ctx = userdata;
+    if(ctx->clipped_draws > 0) {
+        log_info("HD renderer: %llu playfield draws reached beside the playfield and were clipped",
+                 (unsigned long long)ctx->clipped_draws);
+    }
     close_pack(ctx);
     hashmap_free(&ctx->hd_by_guid);
     if(ctx->empty_array != 0) {
@@ -563,9 +630,9 @@ static void close_context(void *userdata) {
 // ---------------------------------------------------------------------------------------------------------------
 // Drawing
 
-static void add_instance_to_runs(gl3_hd_context *ctx, int file) {
+static void add_instance_to_runs(gl3_hd_context *ctx, int file, bool clip) {
     hd_run *last = ctx->run_count > 0 ? &ctx->runs[ctx->run_count - 1] : NULL;
-    if(last != NULL && (file < 0 || last->file < 0 || last->file == file)) {
+    if(last != NULL && last->clip == clip && (file < 0 || last->file < 0 || last->file == file)) {
         if(last->file < 0) {
             last->file = file;
         }
@@ -579,9 +646,30 @@ static void add_instance_to_runs(gl3_hd_context *ctx, int file) {
     run->start = ctx->instance_count;
     run->count = 1;
     run->file = file;
+    run->clip = clip;
 }
 
-static void draw_surface(void *userdata, const surface *src_surface, irect *dst, int remap_offset, int remap_rounds,
+// Draws are clipped to the playfield in a widescreen view, except the background and the HUD.
+static void add_to_segments(gl3_hd_context *ctx, bool clip) {
+    const draw_segment *last = ctx->segment_count > 0 ? &ctx->segments[ctx->segment_count - 1] : NULL;
+    if((last == NULL || last->clip != clip) && ctx->segment_count < MAX_SEGMENTS) {
+        draw_segment *s = &ctx->segments[ctx->segment_count++];
+        s->start = ctx->draw_count;
+        s->clip = clip;
+    }
+    ctx->draw_count++;
+}
+
+static void reset_draws(gl3_hd_context *ctx) {
+    ctx->instance_count = 0;
+    ctx->run_count = 0;
+    ctx->segment_count = 0;
+    ctx->draw_count = 0;
+    ctx->anchor = VIDEO_ANCHOR_PLAYFIELD;
+    ctx->anchor_amount = 1.0f;
+}
+
+static void draw_surface(void *userdata, const surface *src_surface, irect *where, int remap_offset, int remap_rounds,
                          int palette_offset, int palette_limit, int opacity, unsigned int flip_mode,
                          unsigned int options) {
     gl3_hd_context *ctx = userdata;
@@ -589,6 +677,20 @@ static void draw_surface(void *userdata, const surface *src_surface, irect *dst,
     if(!atlas_get(ctx->atlas, src_surface, &tx, &ty, &tw, &th)) {
         return;
     }
+    // Widescreen: HUD moves to its edge of the view, the playfield is clipped to 320x200.
+    irect moved = *where;
+    const irect *dst = &moved;
+    const int edge = (int)((float)ctx->view_e * ctx->anchor_amount + 0.5f);
+    if(ctx->anchor == VIDEO_ANCHOR_LEFT) {
+        moved.x -= edge;
+    } else if(ctx->anchor == VIDEO_ANCHOR_RIGHT) {
+        moved.x += edge;
+    }
+    const bool clip = ctx->view_e > 0 && ctx->anchor == VIDEO_ANCHOR_PLAYFIELD && !ctx->drawing_background;
+    if(clip && (dst->x < 0 || dst->x + dst->w > NATIVE_W)) {
+        ctx->clipped_draws++;
+    }
+    add_to_segments(ctx, clip);
     object_array_add(ctx->objects, dst->x, dst->y, dst->w, dst->h, tx, ty, tw, th, flip_mode, src_surface->transparent,
                      remap_offset, remap_rounds, palette_offset, palette_limit, opacity, options);
 
@@ -639,8 +741,29 @@ static void draw_surface(void *userdata, const surface *src_surface, irect *dst,
     in->pal[1] = palette_limit;
     in->pal[2] = remap_offset;
     in->pal[3] = opacity;
-    add_instance_to_runs(ctx, file);
+    add_instance_to_runs(ctx, file, clip);
     ctx->instance_count++;
+}
+
+// The scene background; in a widescreen view also mirrored into the areas beside the playfield.
+static void draw_background(void *userdata, const surface *background) {
+    gl3_hd_context *ctx = userdata;
+    irect r = irect_create(0, 0, background->render_w, background->render_h);
+    ctx->drawing_background = true;
+    draw_surface(ctx, background, &r, 0, 0, 0, 255, 255, 0, 0);
+    if(ctx->view_e > 0) {
+        r.x = -background->render_w;
+        draw_surface(ctx, background, &r, 0, 0, 0, 255, 255, FLIP_HORIZONTAL, 0);
+        r.x = background->render_w;
+        draw_surface(ctx, background, &r, 0, 0, 0, 255, 255, FLIP_HORIZONTAL, 0);
+    }
+    ctx->drawing_background = false;
+}
+
+static void set_anchor(void *userdata, video_anchor anchor, float amount) {
+    gl3_hd_context *ctx = userdata;
+    ctx->anchor = anchor;
+    ctx->anchor_amount = clampf(amount, 0.0f, 1.0f);
 }
 
 static void move_target(void *userdata, int x, int y) {
@@ -651,9 +774,10 @@ static void move_target(void *userdata, int x, int y) {
 
 static void render_prepare(void *userdata, const unsigned framebuffer_options) {
     gl3_hd_context *ctx = userdata;
+    const bool wide = (framebuffer_options & FBUFOPT_WIDE) != 0 && hd_pack_configured_widescreen() && ctx->aspect == 0;
+    set_view_extension(ctx, wide ? wide_extension(ctx) : 0);
     object_array_prepare(ctx->objects);
-    ctx->instance_count = 0;
-    ctx->run_count = 0;
+    reset_draws(ctx);
     activate_program(ctx->rgba_prog_id);
     bind_uniform_1u(ctx->rgba_prog_id, "framebuffer_options", framebuffer_options);
 }
@@ -693,12 +817,16 @@ static void capture_screenshot(gl3_hd_context *ctx) {
     omf_free(buffer);
 }
 
-// The game's area in the window (4:3 or stretched), without screen shake.
+// The game's area in the window (4:3, the widescreen view, or stretched), without screen shake.
 static irect game_viewport(const gl3_hd_context *ctx) {
     irect viewport = irect_create(0, 0, ctx->viewport_w, ctx->viewport_h);
     if(ctx->aspect == 0) {
         const irect window = viewport;
-        find_resolution_for_aspect_ratio(&viewport, &window, 4, 3);
+        if(ctx->view_e > 0) {
+            find_resolution_for_aspect_ratio(&viewport, &window, (unsigned)view_w(ctx), VIEW_UNITS_H);
+        } else {
+            find_resolution_for_aspect_ratio(&viewport, &window, 4, 3);
+        }
     }
     return viewport;
 }
@@ -706,7 +834,7 @@ static irect game_viewport(const gl3_hd_context *ctx) {
 // Same as the classic renderer: the viewport, moved for screen shakes.
 static inline void set_screen_viewport(const gl3_hd_context *ctx) {
     irect viewport = game_viewport(ctx);
-    float move_ratio = viewport.w / NATIVE_W;
+    float move_ratio = viewport.w / view_w(ctx);
     viewport.x += ctx->target_move_x * move_ratio;
     viewport.y += ctx->target_move_y * move_ratio;
     glViewport(viewport.x, viewport.y, viewport.w, viewport.h);
@@ -739,17 +867,25 @@ static inline void flush_remaps(gl3_hd_context *ctx) {
 static inline void finish_offscreen(gl3_hd_context *ctx) {
     object_array_finish(ctx->objects);
     object_array_bind(ctx->objects);
-    const int fb_w = NATIVE_W * ctx->fb_scale;
+    const int fb_w = view_w(ctx) * ctx->fb_scale;
     const int fb_h = NATIVE_H * ctx->fb_scale;
     glViewport(0, 0, fb_w, fb_h);
-    object_array_batch batch;
-    object_array_begin(ctx->objects, &batch);
+    glScissor(ctx->view_e * ctx->fb_scale, 0, NATIVE_W * ctx->fb_scale, fb_h);
     activate_program(ctx->palette_prog_id);
     render_target_activate(ctx->paletted_target);
-    object_array_blend_mode mode;
-    while(object_array_get_batch(ctx->objects, &batch, &mode)) {
-        video_set_blend_mode(ctx, mode);
-        object_array_draw(ctx->objects, &batch);
+    for(int i = 0; i < ctx->segment_count; i++) {
+        const int end = i + 1 < ctx->segment_count ? ctx->segments[i + 1].start : ctx->draw_count;
+        if(ctx->segments[i].clip) {
+            glEnable(GL_SCISSOR_TEST);
+        }
+        object_array_batch batch;
+        object_array_begin_at(ctx->objects, &batch, ctx->segments[i].start);
+        object_array_blend_mode mode;
+        while(object_array_get_batch_until(ctx->objects, &batch, &mode, end)) {
+            video_set_blend_mode(ctx, mode);
+            object_array_draw(ctx->objects, &batch);
+        }
+        glDisable(GL_SCISSOR_TEST);
     }
 }
 
@@ -765,7 +901,7 @@ static void finish_debug_atlas(gl3_hd_context *ctx) {
 // The classic image and the plain (live palette only) image.
 static void resolve_classic(gl3_hd_context *ctx) {
     video_set_blend_mode(ctx, MODE_SET);
-    glViewport(0, 0, NATIVE_W * ctx->fb_scale, NATIVE_H * ctx->fb_scale);
+    glViewport(0, 0, view_w(ctx) * ctx->fb_scale, NATIVE_H * ctx->fb_scale);
     render_target_activate(ctx->classic_target);
     activate_program(ctx->rgba_prog_id);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -815,7 +951,11 @@ static void draw_hd_layer(gl3_hd_context *ctx) {
     glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(ctx->instance_count * sizeof(hd_instance)), ctx->instances);
 
     activate_program(ctx->sprite_prog_id);
-    bind_uniform_2f(ctx->sprite_prog_id, "scale", (GLfloat)ctx->hd_w / NATIVE_W, (GLfloat)ctx->hd_h / NATIVE_H);
+    const GLfloat units_to_px = (GLfloat)ctx->hd_w / (GLfloat)view_w(ctx);
+    bind_uniform_2f(ctx->sprite_prog_id, "scale", units_to_px, (GLfloat)ctx->hd_h / NATIVE_H);
+    const int clip_x0 = (int)((GLfloat)ctx->view_e * units_to_px + 0.5f);
+    const int clip_x1 = (int)((GLfloat)(ctx->view_e + NATIVE_W) * units_to_px + 0.5f);
+    glScissor(clip_x0, 0, clip_x1 - clip_x0, ctx->hd_h);
     glEnable(GL_BLEND);
     glBlendEquation(GL_FUNC_ADD);
     glBlendFunc(GL_ONE, GL_SRC1_COLOR);
@@ -827,7 +967,11 @@ static void draw_hd_layer(gl3_hd_context *ctx) {
         GLint page = glGetUniformLocation(ctx->sprite_prog_id, "hd_page");
         glUniform1f(page, t != NULL ? (GLfloat)t->size : 1.0f);
         set_instance_layout((size_t)run->start);
+        if(run->clip) {
+            glEnable(GL_SCISSOR_TEST);
+        }
         glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, run->count);
+        glDisable(GL_SCISSOR_TEST);
     }
     glDisable(GL_BLEND);
 }
@@ -877,17 +1021,16 @@ static void render_finish(void *userdata) {
 // Offscreen captures (newsroom screencaps) read palette indexes: the classic pass only.
 static void render_area_prepare(void *userdata, const irect *area) {
     gl3_hd_context *ctx = userdata;
+    set_view_extension(ctx, 0); // captures are 320x200
     object_array_prepare(ctx->objects);
-    ctx->instance_count = 0;
-    ctx->run_count = 0;
+    reset_draws(ctx);
     ctx->culling_area = *area;
 }
 
 static void render_area_finish(void *userdata, surface *dst) {
     gl3_hd_context *ctx = userdata;
     finish_offscreen(ctx);
-    ctx->instance_count = 0;
-    ctx->run_count = 0;
+    reset_draws(ctx);
 
     const irect *area = &ctx->culling_area;
     const int x0 = clamp(area->x, 0, NATIVE_W);
@@ -956,4 +1099,6 @@ void gl3_hd_renderer_set_callbacks(renderer *r) {
     r->signal_scene_change = signal_scene_change;
     r->signal_draw_atlas = signal_draw_atlas;
     r->clear_sprite_cache = clear_sprite_cache;
+    r->draw_background = draw_background;
+    r->set_anchor = set_anchor;
 }

@@ -21,7 +21,19 @@ typedef enum
     // SPRITE_INDEX_ADD requires this, and is allowed to break
     // whatever effects aren't used on the credits.
     FBUFOPT_CREDITS = 0x01,
+    // Set in the arenas: a renderer that supports widescreen may show more than the 320x200 playfield there
+    // (extended background, HUD at the edges). Other scenes are shown at 4:3.
+    FBUFOPT_WIDE = 0x02,
 } renderer_framebuffer_options;
+
+// Where a draw belongs in a view wider than the 320x200 playfield. Renderers without widescreen ignore it.
+typedef enum
+{
+    VIDEO_ANCHOR_PLAYFIELD = 0, // the playfield; a widescreen view clips it to the 320x200 area
+    VIDEO_ANCHOR_LEFT,          // HUD at the left edge of the view
+    VIDEO_ANCHOR_CENTER,        // HUD in the middle of the view, not clipped
+    VIDEO_ANCHOR_RIGHT,         // HUD at the right edge of the view
+} video_anchor;
 
 typedef enum
 {

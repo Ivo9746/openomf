@@ -65,7 +65,7 @@ Passes, all in an HDR (RGBA16F) framebuffer at native output resolution:
 ## 4. Coordinate system and widescreen
 
 - The **logical playfield stays 320×200**. The camera maps logical units to pixels with `scale = output_height / 200`.
-- 16:9 at a height of 200 is 355.6 logical units wide, so about **18 logical units are added on each side**. The renderer fills them with extended background art (HD packs supply wider backgrounds; classic backgrounds get mirrored or extended edges as a fallback). Walls, collision, AI and panning are unchanged. Gameplay objects can't enter the extra area, because the walls are at 20 and 300.
+- 16:9 at a height of 200 is 355.6 logical units wide, so about **18 logical units are added on each side**. *(Correction in Phase 5: this assumes square pixels. The game shows 320×200 at 4:3, so 16:9 adds 53 units on each side; see [doc 15](15-phase5-results.md#how-much-wider).)* The renderer fills them with extended background art (HD packs supply wider backgrounds; classic backgrounds get mirrored or extended edges as a fallback). Walls, collision, AI and panning are unchanged. Gameplay objects can't enter the extra area, because the walls are at 20 and 300.
 - Menus and cutscenes are pillarboxed with decorative side panels unless HD art supplies wide versions.
 
 | Output | Scale | HD sprite authoring scale (recommended) |

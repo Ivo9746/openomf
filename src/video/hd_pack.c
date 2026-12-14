@@ -51,6 +51,16 @@ int hd_pack_configured_render_height(void) {
     return configured_render_height;
 }
 
+static bool configured_widescreen = false;
+
+void hd_pack_configure_widescreen(bool widescreen) {
+    configured_widescreen = widescreen;
+}
+
+bool hd_pack_configured_widescreen(void) {
+    return configured_widescreen;
+}
+
 // Split off the next tab-separated field of a line. Returns NULL when the line has no more fields.
 static char *next_field(char **cursor) {
     char *start = *cursor;
