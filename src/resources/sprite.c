@@ -2,12 +2,14 @@
 #include "resources/sprite.h"
 #include "utils/allocator.h"
 #include <stdlib.h>
+#include <string.h>
 
 void sprite_create_custom(sprite *sp, vec2i pos, surface *data) {
     sp->id = -1;
     sp->pos = pos;
     sp->data = data;
     sp->collision = NULL;
+    memset(&sp->key, 0, sizeof(sp->key));
 }
 
 void sprite_create(sprite *sp, void *src, int id) {
@@ -16,6 +18,7 @@ void sprite_create(sprite *sp, void *src, int id) {
     sp->pos = sdsprite->pos;
 
     sp->collision = NULL;
+    memset(&sp->key, 0, sizeof(sp->key));
 
     if(sdsprite->width == 0 || sdsprite->height == 0) {
         sp->data = NULL;
@@ -40,6 +43,7 @@ void sprite_create_reference(sprite *sp, void *src, int id, const sprite *target
     sp->pos = sdsprite->pos;
     sp->data = target->data;
     sp->collision = target->collision;
+    sp->key = target->key;
     sp->owned = false;
 }
 
@@ -96,6 +100,19 @@ const surface *sprite_get_collision_surface(const sprite *sp) {
     return sp->collision != NULL ? sp->collision : sp->data;
 }
 
+// Fingerprint of the original image (see frame_key.h); 0 if there is none
+uint64_t sprite_original_fingerprint(const sprite *sp) {
+    const surface *sfc = sprite_get_collision_surface(sp);
+    if(sfc == NULL) {
+        return 0;
+    }
+    uint64_t fingerprint = frame_fingerprint_begin(sfc->w, sfc->h, sfc->transparent);
+    for(int i = 0; i < sfc->w * sfc->h; i++) {
+        fingerprint = frame_fingerprint_add(fingerprint, (uint8_t)sfc->data[i]);
+    }
+    return fingerprint;
+}
+
 // Size of the original image, also when a replacement is drawn
 vec2i sprite_get_size(const sprite *sp) {
     const surface *sfc = sprite_get_collision_surface(sp);
@@ -113,6 +130,7 @@ sprite *sprite_copy(sprite *src) {
     sprite *new = omf_calloc(1, sizeof(sprite));
     new->pos = src->pos;
     new->id = src->id;
+    new->key = src->key;
 
     // Copy surface
     new->data = omf_calloc(1, sizeof(surface));

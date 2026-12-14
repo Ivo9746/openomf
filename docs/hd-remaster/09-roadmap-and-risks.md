@@ -31,7 +31,7 @@ Each phase ends with an **exit gate**. A phase isn't started until the previous 
 - `frame_key` (path key + fingerprint) on every sprite.
 - Exporter and manifest, onion-skin sheets, validator, packer (KTX2/BC7) (doc 06 §5).
 - Auto-upscaled placeholder pack for all HARs and scenes.
-- **Exit gate:** 100% frame coverage report for the placeholder pack; frame inventory and texture budget known.
+- **Exit gate:** 100% frame coverage report for the placeholder pack; frame inventory and texture budget known. *(Done: see doc 13. The packer writes uncompressed RGBA8 KTX2 for now; BC7 needs an encoder library, see doc 13.)*
 
 ### Phase 4: HD renderer skeleton (`opengl3_hd`)
 - RGBA texture-array atlas, instanced sprites, premultiplied alpha; fallback to original sprites through the palette.

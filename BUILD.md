@@ -100,6 +100,11 @@ When the original game data is available (`-DOMF_TEST_ASSETS=/path/to/openomf-as
 - `rec-hd.<NAME>`: the same REC with a placeholder HD sprite pack installed as a mod (built by the test
   `hdpack.build` with `tools/hdplaceholder`: every HAR and arena frame replaced by a 4x copy with a border). Replacement
   art is only drawn, never used for collision, so it must match the same goldens.
+- `hdtool.*` (label `hd`): the HD pack tooling (`tools/hdtool`, see `docs/hd-remaster/13-phase3-results.md`) on the
+  game data: `inventory` lists every original frame; `check-keys` checks that the game's own loaders give every frame
+  the same key and fingerprint; `export` writes the artist export; `placeholder` builds a 4x placeholder pack;
+  `validate` must report 100% coverage with no errors; `pack` builds KTX2 texture arrays for two files. Output in
+  `<build>/hd-<config>/`.
 - `soak.<har>`: the same, with player 1 fixed to one HAR against all 11 (`--demo-soak-har`); together the 11 tests
   cover all 121 pairings. These goldens keep every 50th tick plus an MD5 over all ticks of each match.
 - `shot.<NAME>` (only with Mesa, see below): plays a REC through the OpenGL3 renderer, captures the screen
@@ -120,6 +125,7 @@ $ ctest -C Debug -j 8 --output-on-failure      # everything
 $ ctest -C Debug -L rec                         # REC replays only
 $ ctest -C Debug -L shot                        # golden screenshots only
 $ ctest -C Debug -L rec-hd                      # REC replays with the placeholder HD pack
+$ ctest -C Debug -L "^hd$"                      # HD pack tooling
 ```
 
 When a screenshot differs, the test prints the number of differing pixels and their region, and writes

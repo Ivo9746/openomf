@@ -82,6 +82,10 @@ path key:     af/FIGHTR2/move12/sprite4          (human readable, artist-facing)
 fingerprint:  xxh64(width, height, transparent index, decoded indexed pixels) → 16 hex chars
 ```
 
+*Built in Phase 3 (doc 13) with FNV-1a 64 instead of xxh64: no new dependency, speed is irrelevant for ~5,000
+small frames, and the tool checks that frames with equal fingerprints really have equal pixels. Origins are
+recorded as the game uses them (move 1, jumping, is shifted 60 pixels up after loading).*
+
 - The exporter writes a **manifest** of every original frame: path key, fingerprint, size, origin offset `sprite.pos`, palette ranges used (for the player-colour masks), and reuse list.
 - At load time an HD frame is resolved **by fingerprint first, then by path key**. One drawing covers all reuses, and a pack keeps working if a mod reorders frames.
 - The validator reports missing frames, orphans, and frames whose silhouette diverges from the original beyond a threshold (protects the "same silhouette and proportions" art rule).
@@ -91,7 +95,7 @@ fingerprint:  xxh64(width, height, transparent index, decoded indexed pixels) �
 | Map | Required | Purpose |
 |---|---|---|
 | `albedo` RGBA8 (premultiplied alpha), sRGB | yes | Colour |
-| `colormask` R/G/B = pilot primary/secondary/tertiary colour regions | yes for HARs | Shader recolouring that keeps per-pilot HAR colours (replaces palette ranges) |
+| `colormask` R/G/B = pilot primary/secondary/tertiary colour regions | yes for images drawn with pilot colours (HARs, and indices 1–47 in arenas, MECHLAB, MELEE, NEWSROOM, VS; doc 13) | Shader recolouring that keeps per-pilot HAR colours (replaces palette ranges) |
 | `normal` | optional | Dynamic lighting |
 | `emissive` | optional | Glow, bloom, eyes/thrusters |
 | metadata JSON | yes | Scale factor vs original (e.g. 6×), anchor = original origin, optional bleed margins (art may extend beyond original bounds, e.g. glows), optional in-between sub-frames |

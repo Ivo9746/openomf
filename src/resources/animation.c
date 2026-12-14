@@ -9,6 +9,10 @@ typedef struct sprite_reference_t {
     sprite *sprite;
 } sprite_reference;
 
+static frame_source frame_source_of(animation_source type) {
+    return type == AF_ANIMATION ? FRAME_SOURCE_AF : FRAME_SOURCE_BK;
+}
+
 void animation_create(animation_source type, str *name, animation *ani, array *sprites, void *src, int id) {
     sd_animation *sdani = (sd_animation *)src;
 
@@ -47,6 +51,9 @@ void animation_create(animation_source type, str *name, animation *ani, array *s
             // read the right index from the sprite table
             tmp_sprite = omf_calloc(1, sizeof(sprite));
             sprite_create_reference(tmp_sprite, (void *)src_sprite, i, (sprite *)array_get(sprites, src_sprite->index));
+            // Same image as the frame it refers to, under its own path key
+            frame_key_set(&tmp_sprite->key, frame_source_of(type), name != NULL ? str_c(name) : NULL, id, i,
+                          tmp_sprite->key.fingerprint);
             sprite_reference spr;
             spr.sprite = tmp_sprite;
             vector_append(&ani->sprites, &spr);
@@ -58,6 +65,8 @@ void animation_create(animation_source type, str *name, animation *ani, array *s
             if(modmanager_get_sprite(type, name, ani->id, i, &sp)) {
                 sprite_set_replacement(tmp_sprite, (void *)sp);
             }
+            frame_key_set(&tmp_sprite->key, frame_source_of(type), name != NULL ? str_c(name) : NULL, id, i,
+                          sprite_original_fingerprint(tmp_sprite));
             sprite_reference spr;
             spr.sprite = tmp_sprite;
             if(src_sprite->index) {

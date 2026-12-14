@@ -57,6 +57,27 @@ if(USE_LIBPNG AND USE_ZIP)
     set_tests_properties("hdpack.build" PROPERTIES LABELS "rec-hd" FIXTURES_SETUP hdpack TIMEOUT 600)
 endif()
 
+# HD pack tooling (docs/hd-remaster/13-phase3-results.md): frame inventory, artist export, placeholder pack in the HD
+# pack format, and the validator. The exit gate of Phase 3 is hdtool.validate: every original frame covered.
+if(USE_LIBPNG AND USE_CONFUSE)
+    add_executable(hdtool tools/hdtool/main.c tools/hdtool/inventory.c)
+    target_link_libraries(hdtool PRIVATE ${CORELIBS} openomf::png openomf::confuse openomf::SDL2main)
+    set(_hd_out "${CMAKE_BINARY_DIR}/hd-$<CONFIG>")
+    add_test(NAME "hdtool.inventory" COMMAND hdtool inventory "${_omf_resources}" "${_hd_out}/inventory.tsv")
+    add_test(NAME "hdtool.check-keys" COMMAND hdtool check-keys "${_omf_resources}")
+    add_test(NAME "hdtool.export" COMMAND hdtool export "${_omf_resources}" "${_hd_out}/export")
+    add_test(NAME "hdtool.placeholder" COMMAND hdtool placeholder "${_omf_resources}" "${_hd_out}/placeholder-4x" 4)
+    add_test(NAME "hdtool.validate" COMMAND hdtool validate "${_omf_resources}" "${_hd_out}/placeholder-4x"
+                                             "${_hd_out}/placeholder-4x-report.txt")
+    add_test(NAME "hdtool.pack" COMMAND hdtool pack "${_omf_resources}" "${_hd_out}/placeholder-4x" "${_hd_out}/atlas-4x"
+                                         ARENA0 FIGHTR3)
+    set_tests_properties("hdtool.pack" PROPERTIES FIXTURES_REQUIRED hdtool_pack)
+    set_tests_properties("hdtool.inventory" "hdtool.check-keys" "hdtool.export" "hdtool.pack" "hdtool.placeholder" "hdtool.validate"
+                         PROPERTIES LABELS "hd" TIMEOUT 900)
+    set_tests_properties("hdtool.placeholder" PROPERTIES FIXTURES_SETUP hdtool_pack)
+    set_tests_properties("hdtool.validate" PROPERTIES FIXTURES_REQUIRED hdtool_pack)
+endif()
+
 file(GLOB _rec_files LIST_DIRECTORIES OFF CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/rectests/*.REC")
 set(_rec_count 0)
 foreach(_rec ${_rec_files})

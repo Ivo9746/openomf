@@ -22,6 +22,7 @@
 | 10 | [Phase 0 results](10-phase0-results.md) | Test baseline: state traces, soak tests, golden screenshots, CI |
 | 11 | [Phase 1 results](11-phase1-results.md) | Render snapshot, classic renderer from the snapshot, presentation events |
 | 12 | [Phase 2 results](12-phase2-results.md) | Collision separated from displayed art, 4× placeholder HD pack test |
+| 13 | [Phase 3 results](13-phase3-results.md) | Frame keys, HD pack format, hdtool (inventory, export, placeholder, validator, packer), texture budget |
 
 ---
 

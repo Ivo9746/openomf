@@ -1,6 +1,7 @@
 #ifndef SPRITE_H
 #define SPRITE_H
 
+#include "resources/frame_key.h"
 #include "utils/vec.h"
 #include "video/surface.h"
 
@@ -12,6 +13,7 @@ typedef struct sprite_t {
     // original (sprite_get_collision_surface), so replacement art cannot change gameplay.
     surface *collision;
     bool owned; // if we own the `data` and `collision` surfaces
+    frame_key key; // which original frame this is (for HD replacements); not set for sprites made at runtime
 } sprite;
 
 void sprite_create(sprite *sp, void *src, int id);
@@ -23,6 +25,7 @@ void sprite_free(sprite *sp);
 
 vec2i sprite_get_size(const sprite *s);
 const surface *sprite_get_collision_surface(const sprite *s);
+uint64_t sprite_original_fingerprint(const sprite *s);
 sprite *sprite_copy(sprite *src);
 
 #endif // SPRITE_H
