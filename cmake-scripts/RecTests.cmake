@@ -126,6 +126,22 @@ foreach(_rec ${_rec_files})
                 -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunRecTest.cmake")
         set_tests_properties("rec-hd.${_rec_name}" PROPERTIES LABELS "rec-hd" TIMEOUT 300 FIXTURES_REQUIRED hdpack)
     endif()
+    if(NOT _expect_fail)
+        # Going back in time and running the ticks again (as netplay does) changes nothing, and shows each effect once
+        add_test(NAME "rollback.${_rec_name}"
+            COMMAND ${CMAKE_COMMAND}
+                "-DOPENOMF=$<TARGET_FILE:openomf>"
+                "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                "-DREC=${_rec}"
+                "-DDESCRIPTION=${_desc}"
+                "-DGOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_rec_name}.trace"
+                "-DPRESENTATION_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/presentation/${_rec_name}.events"
+                "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/rollback.${_rec_name}"
+                "-DEXPECT_FAIL=OFF"
+                "-DROLLBACK=7"
+                -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunRecTest.cmake")
+        set_tests_properties("rollback.${_rec_name}" PROPERTIES LABELS "rollback" TIMEOUT 300)
+    endif()
     math(EXPR _rec_count "${_rec_count} + 1")
 endforeach()
 
@@ -293,6 +309,36 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
             -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
     set_tests_properties("shot-interp-off.${_name}" PROPERTIES LABELS "shot;interp" TIMEOUT 300)
 
+    # HD effects (docs/hd-remaster/17-phase7-results.md): Original+ with particles and smooth screen shake, captured
+    # halfway between two ticks a few ticks after hits, blocks, landings, wall slams, scrap and a destruction.
+    # PYROS_DESTRUCT uses "replace": the original sparks and scrap are hidden. The trace stays the same.
+    set(_fx_recs
+        "AIR-HIT on 126 149 372 378"                     # hits, a landing, the final hit
+        "BLOCK_DIR on 175 201 213 238"                   # blocked attacks
+        "POWERPLANT-WALL-SPLAT on 127 135 348 352"       # wall slams, screen shake
+        "NOVA-GRENADE on 127 128 129 130"                # a projectile hit
+        "PYROS_DESTRUCT replace 105 113 139 240")        # hit and defeat, landing, scrap, destruction
+    foreach(_entry ${_fx_recs})
+        string(REPLACE " " ";" _parts "${_entry}")
+        list(POP_FRONT _parts _name _particles)
+        set(_fx_work "${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-fx.${_name}")
+        add_test(NAME "shot-fx.${_name}"
+            COMMAND ${CMAKE_COMMAND}
+                "-DOPENOMF=$<TARGET_FILE:openomf>"
+                "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                "-DREC=${CMAKE_SOURCE_DIR}/rectests/${_name}.REC"
+                "-DTICKS=${_parts}"
+                "-DGOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-fx/${_name}"
+                "-DTRACE_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_name}.trace"
+                "-DWORK_DIR=${_fx_work}"
+                "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                "-DRENDERER=OpenGL3-HD"
+                "-DGAME_ARGS=--hd-pack=${_fx_work}/no-pack$<SEMICOLON>--screenshot-alpha=0.5$<SEMICOLON>--particles=${_particles}$<SEMICOLON>--shake=smooth"
+                -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
+        set_tests_properties("shot-fx.${_name}" PROPERTIES LABELS "shot;fx" TIMEOUT 300)
+    endforeach()
+
     # HD mode with the placeholder pack of every game file: golden HD images, and every scene in all three modes.
     if(TARGET hdtool)
         set(_hd_shot_recs
@@ -332,5 +378,5 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
         set_tests_properties("tour.scenes" PROPERTIES LABELS "shot;hd" TIMEOUT 900 FIXTURES_REQUIRED hd_pack_2x)
     endif()
     list(LENGTH _shot_recs _shot_count)
-    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+, widescreen and interpolation tests) are enabled")
+    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+, widescreen and interpolation tests), and 5 HD effects tests are enabled")
 endif()

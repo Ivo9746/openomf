@@ -7,6 +7,7 @@
 
 #include "video/enums.h"
 #include "video/surface.h"
+#include "video/video_particle.h"
 
 typedef struct renderer renderer;
 
@@ -73,6 +74,11 @@ typedef void (*set_anchor_fn)(void *ctx, video_anchor anchor, float amount);
 // system, for the frame time and latency measurements of --benchmark.
 typedef uint64_t (*last_present_fn)(void *ctx);
 
+// HD effects, optional (NULL): screen offset with fractions of a unit (screen shake v2), and particles drawn over the
+// game objects in the next frame. Without them the engine uses move_target and draws no particles.
+typedef void (*move_target_smooth_fn)(void *ctx, float x, float y);
+typedef void (*draw_particles_fn)(void *ctx, const video_particle *particles, int count);
+
 struct renderer {
     get_availability_fn get_availability;
     get_description_fn get_description;
@@ -104,6 +110,8 @@ struct renderer {
     draw_background_fn draw_background;
     set_anchor_fn set_anchor;
     last_present_fn last_present;
+    move_target_smooth_fn move_target_smooth;
+    draw_particles_fn draw_particles;
 
     bool hd_presentation; ///< Wants the engine's HD presentation options (snapshot interpolation)
 

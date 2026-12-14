@@ -12,6 +12,7 @@
 
 #include "video/enums.h"
 #include "video/surface.h"
+#include "video/video_particle.h"
 
 #define NATIVE_W 320 ///< Native game resolution width
 #define NATIVE_H 200 ///< Native game resolution height
@@ -97,6 +98,8 @@ void video_get_state(int *w, int *h, bool *fs, bool *vsync, int *aspect, int *fb
  * @param y Vertical offset
  */
 void video_move_target(int x, int y);
+/** @brief Like video_move_target, with fractions of a unit where the renderer can (OpenGL3-HD). */
+void video_move_target_smooth(float x, float y);
 
 /**
  * @brief Render a sprite on the screen
@@ -147,6 +150,11 @@ bool video_hd_presentation(void);
  * @brief SDL performance counter at which the last frame was presented, or 0 if the renderer does not tell.
  */
 uint64_t video_last_present(void);
+
+/** @brief Whether the renderer draws particles (OpenGL3-HD). */
+bool video_has_particles(void);
+/** @brief Particles to draw over the game objects in this frame; call between render_prepare and render_finish. */
+void video_draw_particles(const video_particle *particles, int count);
 
 /**
  * @brief Render a sprite using palette remapping

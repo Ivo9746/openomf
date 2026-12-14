@@ -1,5 +1,6 @@
 #include "game/presentation/render_snapshot.h"
 #include "game/game_state.h"
+#include "game/objects/har.h"
 #include "game/protos/object.h"
 #include "utils/miscmath.h"
 
@@ -41,6 +42,7 @@ bool snap_object_from_object(snap_object *dst, const object *src) {
     dst->pal_limit = src->pal_limit;
     dst->casts_shadow = src->cast_shadow;
     dst->anchor = src->hud_anchor;
+    dst->debris = (src->layers & LAYER_SCRAP) != 0 && src->group != GROUP_HAR;
     return true;
 }
 

@@ -61,11 +61,13 @@
 #define TEX_UNIT_HD_LAYER 7
 #define TEX_UNIT_HD_ALBEDO 8
 #define TEX_UNIT_HD_MASK 9
+#define TEX_UNIT_FX 10
 #define NATIVE_W 320
 #define NATIVE_H 200
 
 #define MAX_INSTANCES 2048 // same as the classic object array
 #define MAX_RUNS 512
+#define MAX_PARTICLES 4096         // EFFECTS_MAX_PARTICLES
 #define HD_TEXTURE_IDLE_FRAMES 600 // free HD texture arrays unused for this many frames
 #define GUID_CACHE_LIMIT 65536
 #define HD_MAX_MIP_LEVEL 1     // the pack's 2-texel gutter keeps mip level 1 clean
@@ -124,6 +126,16 @@ typedef struct gl3_hd_context {
     hd_run runs[MAX_RUNS];
     int run_count;
 
+    // Particles: drawn into their own layer, which the last pass puts over the image
+    render_target *fx_target;
+    int fx_w;
+    int fx_h;
+    GLuint fx_vbo;
+    GLuint fx_vao;
+    video_particle fx[MAX_PARTICLES];
+    int fx_count;
+    bool fx_drawn; // the particle layer has something this frame
+
     hd_pack *pack;
     hd_texture textures[HD_PACK_MAX_FILES];
     GLuint empty_array;
@@ -141,8 +153,8 @@ typedef struct gl3_hd_context {
     bool vsync;
     int aspect;
     int scaling_mode;
-    int target_move_x;
-    int target_move_y;
+    float target_move_x; // screen shake, in units (fractions with screen shake v2)
+    float target_move_y;
     bool draw_atlas;
     irect culling_area;
 
@@ -157,6 +169,7 @@ typedef struct gl3_hd_context {
     GLuint sprite_prog_id;
     GLuint post_prog_id;
     GLuint debug_atlas_prog_id;
+    GLuint fx_prog_id;
 
     video_screenshot_signal screenshot_cb;
 
@@ -378,6 +391,23 @@ static void set_instance_layout(size_t first_instance) {
     glVertexAttribIPointer(4, 4, GL_INT, stride, INSTANCE_FIELD(base, pal));
 }
 
+#define PARTICLE_FIELD(field) ((const void *)(uintptr_t)offsetof(video_particle, field))
+
+static void create_particle_buffer(gl3_hd_context *ctx) {
+    ctx->fx_vbo = vbo_create(sizeof(ctx->fx));
+    ctx->fx_vao = vao_create();
+    bindings_bind_vbo(ctx->fx_vbo);
+    const GLsizei stride = sizeof(video_particle);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, stride, PARTICLE_FIELD(x));
+    glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, stride, PARTICLE_FIELD(size));
+    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, stride, PARTICLE_FIELD(r));
+    glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, stride, PARTICLE_FIELD(shape));
+    for(GLuint i = 0; i < 4; i++) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribDivisor(i, 1);
+    }
+}
+
 static void create_instance_buffer(gl3_hd_context *ctx) {
     ctx->instance_vbo = vbo_create(sizeof(ctx->instances));
     ctx->instance_vao = vao_create();
@@ -416,6 +446,8 @@ static void bind_view_uniforms(const gl3_hd_context *ctx) {
     activate_program(ctx->sprite_prog_id);
     bind_uniform_4fv(ctx->sprite_prog_id, "projection", view_matrix);
     bind_uniform_1i(ctx->sprite_prog_id, "origin_x", ctx->view_e);
+    activate_program(ctx->fx_prog_id);
+    bind_uniform_4fv(ctx->fx_prog_id, "projection", view_matrix);
 }
 
 static void bind_program_uniforms(const gl3_hd_context *ctx) {
@@ -450,6 +482,8 @@ static void bind_program_uniforms(const gl3_hd_context *ctx) {
     bind_uniform_1i(ctx->post_prog_id, "classic", TEX_UNIT_CLASSIC);
     bind_uniform_1i(ctx->post_prog_id, "plain", TEX_UNIT_PLAIN);
     bind_uniform_1i(ctx->post_prog_id, "hd", TEX_UNIT_HD_LAYER);
+    bind_uniform_1i(ctx->post_prog_id, "fx", TEX_UNIT_FX);
+    bind_uniform_1i(ctx->post_prog_id, "has_fx", 0);
 
     activate_program(ctx->debug_atlas_prog_id);
     bind_uniform_4fv(ctx->debug_atlas_prog_id, "projection", projection_matrix);
@@ -483,8 +517,8 @@ static int wide_extension(const gl3_hd_context *ctx) {
 }
 
 static void delete_programs(gl3_hd_context *ctx) {
-    GLuint *programs[] = {&ctx->palette_prog_id, &ctx->rgba_prog_id, &ctx->plain_prog_id,
-                          &ctx->sprite_prog_id,  &ctx->post_prog_id, &ctx->debug_atlas_prog_id};
+    GLuint *programs[] = {&ctx->palette_prog_id, &ctx->rgba_prog_id,        &ctx->plain_prog_id, &ctx->sprite_prog_id,
+                          &ctx->post_prog_id,    &ctx->debug_atlas_prog_id, &ctx->fx_prog_id};
     for(unsigned i = 0; i < sizeof(programs) / sizeof(programs[0]); i++) {
         if(*programs[i] != 0) {
             delete_program(*programs[i]);
@@ -499,7 +533,8 @@ static bool create_programs(gl3_hd_context *ctx) {
            create_program(&ctx->plain_prog_id, "rgba.vert", "hd_plain.frag") &&
            create_program(&ctx->sprite_prog_id, "hd_sprite.vert", "hd_sprite.frag") &&
            create_program(&ctx->post_prog_id, "hd_post.vert", "hd_post.frag") &&
-           create_program(&ctx->debug_atlas_prog_id, "rgba.vert", "debug_atlas.frag");
+           create_program(&ctx->debug_atlas_prog_id, "rgba.vert", "debug_atlas.frag") &&
+           create_program(&ctx->fx_prog_id, "hd_particle.vert", "hd_particle.frag");
 }
 
 static bool setup_context(void *userdata, int window_w, int window_h, bool fullscreen, bool vsync, int aspect,
@@ -552,6 +587,7 @@ static bool setup_context(void *userdata, int window_w, int window_h, bool fulls
     ctx->view_e = 0;
     create_classic_targets(ctx);
     create_instance_buffer(ctx);
+    create_particle_buffer(ctx);
     ctx->empty_array = create_array(1, 1, NULL);
     hashmap_create(&ctx->hd_by_guid);
     ctx->base_uploaded = false;
@@ -639,6 +675,9 @@ static void close_context(void *userdata) {
     }
     vbo_free(ctx->instance_vbo);
     vao_free(ctx->instance_vao);
+    vbo_free(ctx->fx_vbo);
+    vao_free(ctx->fx_vao);
+    render_target_free(&ctx->fx_target);
     render_target_free(&ctx->hd_target);
     free_classic_targets(ctx);
     remaps_free(&ctx->remaps);
@@ -799,8 +838,23 @@ static void set_anchor(void *userdata, video_anchor anchor, float amount) {
 
 static void move_target(void *userdata, int x, int y) {
     gl3_hd_context *ctx = userdata;
+    ctx->target_move_x = (float)x;
+    ctx->target_move_y = (float)y;
+}
+
+static void move_target_smooth(void *userdata, float x, float y) {
+    gl3_hd_context *ctx = userdata;
     ctx->target_move_x = x;
     ctx->target_move_y = y;
+}
+
+static void draw_particles(void *userdata, const video_particle *particles, int count) {
+    gl3_hd_context *ctx = userdata;
+    count = min2(count, MAX_PARTICLES - ctx->fx_count);
+    if(count > 0) {
+        memcpy(&ctx->fx[ctx->fx_count], particles, (size_t)count * sizeof(video_particle));
+        ctx->fx_count += count;
+    }
 }
 
 static void render_prepare(void *userdata, const unsigned framebuffer_options) {
@@ -809,6 +863,7 @@ static void render_prepare(void *userdata, const unsigned framebuffer_options) {
     set_view_extension(ctx, wide ? wide_extension(ctx) : 0);
     object_array_prepare(ctx->objects);
     reset_draws(ctx);
+    ctx->fx_count = 0;
     activate_program(ctx->rgba_prog_id);
     bind_uniform_1u(ctx->rgba_prog_id, "framebuffer_options", framebuffer_options);
 }
@@ -1007,10 +1062,50 @@ static void draw_hd_layer(gl3_hd_context *ctx) {
     glDisable(GL_BLEND);
 }
 
+// Particle pass: the particle layer, at the HD layer's size. Clipped to the playfield, like the game objects.
+static void draw_fx_layer(gl3_hd_context *ctx) {
+    ctx->fx_drawn = false;
+    if(ctx->fx_count == 0) {
+        return;
+    }
+    if(ctx->fx_target == NULL || ctx->fx_w != ctx->hd_w || ctx->fx_h != ctx->hd_h) {
+        render_target_free(&ctx->fx_target);
+        // Half floats: overlapping light may add up past white before it is put over the image
+        ctx->fx_target = render_target_create(TEX_UNIT_FX, ctx->hd_w, ctx->hd_h, GL_RGBA16F, GL_RGBA, GL_LINEAR);
+        ctx->fx_w = ctx->hd_w;
+        ctx->fx_h = ctx->hd_h;
+    }
+    render_target_activate(ctx->fx_target);
+    glViewport(0, 0, ctx->hd_w, ctx->hd_h);
+    glClearColor(0.0, 0.0, 0.0, 0.0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(0.0, 0.0, 0.0, 1.0);
+
+    vao_use(ctx->fx_vao);
+    bindings_bind_vbo(ctx->fx_vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(ctx->fx), NULL, GL_STREAM_DRAW);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(ctx->fx_count * sizeof(video_particle)), ctx->fx);
+
+    activate_program(ctx->fx_prog_id);
+    const GLfloat units_to_px = (GLfloat)ctx->hd_w / (GLfloat)view_w(ctx);
+    const int clip_x0 = (int)((GLfloat)ctx->view_e * units_to_px + 0.5f);
+    const int clip_x1 = (int)((GLfloat)(ctx->view_e + NATIVE_W) * units_to_px + 0.5f);
+    glScissor(clip_x0, 0, clip_x1 - clip_x0, ctx->hd_h);
+    glEnable(GL_SCISSOR_TEST);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, ctx->fx_count);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    ctx->fx_drawn = true;
+}
+
 static void finish_onscreen(gl3_hd_context *ctx) {
     render_target_deactivate();
     set_screen_viewport(ctx);
     activate_program(ctx->post_prog_id);
+    bind_uniform_1i(ctx->post_prog_id, "has_fx", ctx->fx_drawn ? 1 : 0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 }
@@ -1026,6 +1121,7 @@ static void render_finish(void *userdata) {
     } else {
         resolve_classic(ctx);
         draw_hd_layer(ctx);
+        draw_fx_layer(ctx);
         finish_onscreen(ctx);
     }
 
@@ -1128,5 +1224,7 @@ void gl3_hd_renderer_set_callbacks(renderer *r) {
     r->draw_background = draw_background;
     r->set_anchor = set_anchor;
     r->last_present = last_present;
+    r->move_target_smooth = move_target_smooth;
+    r->draw_particles = draw_particles;
     r->hd_presentation = true;
 }

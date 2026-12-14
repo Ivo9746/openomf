@@ -3,6 +3,7 @@
 #include "formats/rec_assertion.h"
 #include "game/game_player.h"
 #include "game/game_state_type.h"
+#include "game/presentation/presentation_events.h"
 #include "game/protos/scene.h"
 #include "utils/allocator.h"
 #include "utils/crash.h"
@@ -89,6 +90,16 @@ static int unpack_sd_action(sd_action move_action) {
     }
 
     return action;
+}
+
+uint32_t rec_controller_get_last_tick(const controller *ctrl) {
+    const rec_controller_data *data = ctrl->data;
+    return data->last_tick;
+}
+
+void rec_controller_set_last_tick(controller *ctrl, uint32_t tick) {
+    rec_controller_data *data = ctrl->data;
+    data->last_tick = tick;
 }
 
 int rec_controller_poll(controller *ctrl, ctrl_event **ev) {
@@ -226,6 +237,7 @@ void rec_controller_step_back(controller *ctrl) {
     gs_new->visual_debugger = ctrl->gs->visual_debugger;
     gs_new->debugger_render = ctrl->gs->debugger_render;
     ctrl->gs->new_state = gs_new;
+    presentation_events_rewind(gs_new->tick);
 
     data->last_tick = ctrl->gs->tick;
 

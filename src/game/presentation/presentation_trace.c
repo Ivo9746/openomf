@@ -61,7 +61,8 @@ void presentation_trace_tick(game_state *gs, const render_snapshot *snapshot) {
     const bool covered = state_trace_covers_tick(gs);
     presentation_event event;
     while(presentation_events_read(&event_cursor, &event)) {
-        if(covered) {
+        // The log shows each event once: as it happened, not again when a rollback runs its tick again
+        if(covered && !event.replayed && event.type != PRESENTATION_EVENT_REWIND) {
             fprintf(trace_file, "%" PRIu32 " %s p%u %d %d\n", event.tick, presentation_event_name(event.type),
                     event.player_id + 1u, event.pos.x, event.pos.y);
         }

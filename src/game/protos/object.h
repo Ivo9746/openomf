@@ -164,6 +164,9 @@ struct object_t {
 };
 
 void object_create(object *obj, game_state *gs, vec2i pos, vec2pt vel);
+/** @brief The id the next object gets. For tests that go back in time (--rollback-test); not cloned with the state. */
+uint32_t object_get_next_id(void);
+void object_set_next_id(uint32_t id);
 void object_create_static(object *obj, game_state *gs);
 void object_render(object *obj);
 void object_palette_transform(object *obj);

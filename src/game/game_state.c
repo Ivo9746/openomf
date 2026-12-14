@@ -652,6 +652,8 @@ void game_state_build_snapshot(game_state *gs, render_snapshot *snapshot) {
     snapshot->ms_per_tick = game_state_ms_per_dyntick(gs);
     snapshot->shake_x = gs->shake_offset_x;
     snapshot->shake_y = gs->shake_offset_y;
+    snapshot->shake_h = gs->screen_shake_horizontal;
+    snapshot->shake_v = gs->screen_shake_vertical;
     snapshot->background = &gs->sc->bk_data->background;
 
     object *har_objs[2];

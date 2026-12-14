@@ -171,6 +171,16 @@ static void interpolation_toggled(component *c, void *userdata, int pos) {
     hd_pack_configure_interpolation(pos != 0);
 }
 
+// OpenGL3-HD: particles, applied from the next frame.
+static void particles_toggled(component *c, void *userdata, int pos) {
+    hd_pack_configure_particles((hd_particles)pos);
+}
+
+// OpenGL3-HD: screen shake v2, applied from the next frame.
+static void screen_shake_toggled(component *c, void *userdata, int pos) {
+    hd_pack_configure_screen_shake(pos);
+}
+
 // OpenGL3-HD: widescreen arenas on or off, applied from the next frame.
 static void widescreen_toggled(component *c, void *userdata, int pos) {
     hd_pack_configure_widescreen(pos != 0);
@@ -360,6 +370,18 @@ component *menu_hd_create(scene *s) {
                                       "Off shows each tick as it is.",
                                       interpolation_toggled, NULL, &setting->video.interpolation, offon_opts, 2);
     menu_attach(menu, interpolation);
+    const char *particle_opts[] = {"OFF", "ON", "REPLACE"};
+    menu_attach(menu,
+                textselector_create_bind_opts("PARTICLES",
+                                              "With the OpenGL3-HD renderer: sparks, dust and explosions. "
+                                              "Replace hides the original sparks and scrap.",
+                                              particles_toggled, NULL, &setting->video.particles, particle_opts, 3));
+    const char *shake_opts[] = {"CLASSIC", "SMOOTH", "REDUCED", "OFF"};
+    menu_attach(menu,
+                textselector_create_bind_opts("SCREEN SHAKE",
+                                              "With the OpenGL3-HD renderer: smooth moves the screen between "
+                                              "ticks too. Classic is the original.",
+                                              screen_shake_toggled, NULL, &setting->video.screen_shake, shake_opts, 4));
     menu_attach(menu, button_create("DONE", "Back to configuration.", false, false, menu_hd_done, s));
     return menu;
 }

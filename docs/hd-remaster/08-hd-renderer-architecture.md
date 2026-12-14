@@ -5,7 +5,7 @@
 1. **The simulation is the only source of truth.** The renderer reads an immutable snapshot and never writes to simulation state.
 2. **Classic mode stays byte-identical.** The existing GL3 indexed renderer remains available, unmodified in behaviour, as "Original (1994)".
 3. **HD art never reaches collision.** Original surfaces stay attached to simulation objects; HD textures live in a renderer-side cache keyed by frame identity.
-4. **Presentation has its own time, RNG and objects.** Particles, lights and sparks aren't `object`s, don't use `gs->rand` or `rand_*`, and aren't cloned for rollback.
+4. **Presentation has its own time, RNG and objects.** Particles, lights and sparks aren't `object`s, don't use `gs->rand` or `rand_*`, and aren't cloned for rollback. *(Phase 7, [doc 17](17-phase7-results.md): effects are matched across rollbacks by event key instead, like sounds; particles use a hash of the key, not a generator.)*
 5. **Everything can be switched on and off independently** (HD sprites, widescreen, lighting, particles, interpolation, post-processing), so each can be verified on its own.
 
 ## 2. Seam work in the existing code (before any HD feature)

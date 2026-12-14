@@ -26,6 +26,7 @@
 | 14 | [Phase 4 results](14-phase4-results.md) | HD renderer `OpenGL3-HD`, Original / Original+ / HD modes, scene tour, benchmark |
 | 15 | [Phase 5 results](15-phase5-results.md) | Widescreen 16:9 and 21:9 for OpenGL3-HD: anchors, mirrored background, playfield clipping, HD OPTIONS menu |
 | 16 | [Phase 6 results](16-phase6-results.md) | Snapshot interpolation, jump detection, frame pacing at 60/120/144 Hz, frame time and latency measurements |
+| 17 | [Phase 7 results](17-phase7-results.md) | Event-driven particles (sparks, dust, explosions), rollback-safe effects and the rollback test, screen shake v2 |
 
 ---
 

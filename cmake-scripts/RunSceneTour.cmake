@@ -41,7 +41,7 @@ function(run_tour name)
     set(ENV{OPENOMF_CONFIG_PATH} "${_dir}/config")
     execute_process(
         COMMAND "${_exe}" --force-audio-backend=NULL --log-level=INFO --warp --seed=1 --scene-tour=${_tour_ticks}
-                --screenshot-dir "${_dir}/shots" ${ARGN}
+                --screenshot-dir "${_dir}/shots" --particles=off --shake=classic ${ARGN}
         WORKING_DIRECTORY "${WORK_DIR}"
         RESULT_VARIABLE _result
         OUTPUT_VARIABLE _output

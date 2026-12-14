@@ -46,6 +46,8 @@ int main(int argc, char *argv[]) {
     init_flags.speed = -1;
     init_flags.screenshot_alpha = 1.0f;
     init_flags.fps_limit = -1;
+    init_flags.particles = -1;
+    init_flags.screen_shake = -1;
 
 #if defined(USE_ARGTABLE)
     struct arg_lit *help = arg_lit0("h", "help", "print this help and exit");
@@ -101,6 +103,15 @@ int main(int argc, char *argv[]) {
                                                 "Draw test captures this far between two ticks (tests, OpenGL3-HD)");
     struct arg_int *fps_limit =
         arg_int0(NULL, "fps-limit", "<fps>", "Frame rate limit, whatever the settings say; 0 = none (benchmarks)");
+    struct arg_str *particles =
+        arg_str0(NULL, "particles", "<off|on|replace>", "OpenGL3-HD: particles, whatever the setting says");
+    struct arg_str *shake =
+        arg_str0(NULL, "shake", "<classic|smooth|reduced|off>", "OpenGL3-HD: screen shake, whatever the setting says");
+    struct arg_file *effects_trace =
+        arg_file0(NULL, "effects-trace", "<file>", "Log the effects started and cancelled (regression tests)");
+    struct arg_int *rollback_test = arg_int0(NULL, "rollback-test", "<ticks>",
+                                             "REC playback: every <ticks> ticks, go back as many and run them again "
+                                             "(regression tests)");
     struct arg_end *end = arg_end(30);
     void *argtable[] = {help,
                         vers,
@@ -135,6 +146,10 @@ int main(int argc, char *argv[]) {
                         no_interpolation,
                         screenshot_alpha,
                         fps_limit,
+                        particles,
+                        shake,
+                        effects_trace,
+                        rollback_test,
                         end};
     const char *progname = "openomf";
 
@@ -329,6 +344,40 @@ int main(int argc, char *argv[]) {
             goto exit_0;
         }
         init_flags.fps_limit = fps_limit->ival[0];
+    }
+    if(particles->count > 0) {
+        const char *names[] = {"off", "on", "replace"};
+        for(int i = 0; i < 3; i++) {
+            if(strcmp(particles->sval[0], names[i]) == 0) {
+                init_flags.particles = i;
+            }
+        }
+        if(init_flags.particles < 0) {
+            fprintf(stderr, "--particles must be off, on or replace\n");
+            goto exit_0;
+        }
+    }
+    if(shake->count > 0) {
+        const char *names[] = {"classic", "smooth", "reduced", "off"};
+        for(int i = 0; i < 4; i++) {
+            if(strcmp(shake->sval[0], names[i]) == 0) {
+                init_flags.screen_shake = i;
+            }
+        }
+        if(init_flags.screen_shake < 0) {
+            fprintf(stderr, "--shake must be classic, smooth, reduced or off\n");
+            goto exit_0;
+        }
+    }
+    if(effects_trace->count > 0) {
+        path_from_c(&init_flags.effects_trace, effects_trace->filename[0]);
+    }
+    if(rollback_test->count > 0) {
+        if(rollback_test->ival[0] < 1 || rollback_test->ival[0] > 300) {
+            fprintf(stderr, "--rollback-test must be from 1 to 300\n");
+            goto exit_0;
+        }
+        init_flags.rollback_test = rollback_test->ival[0];
     }
 #endif // defined(USE_ARGTABLE)
 

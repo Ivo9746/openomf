@@ -43,6 +43,10 @@ typedef struct engine_init_flags {
     bool no_interpolation;  // --no-interpolation: draw the latest tick only (OpenGL3-HD), over the setting
     float screenshot_alpha; // --screenshot-alpha: test captures drawn this far between two ticks, 1 = latest tick
     int fps_limit;          // --fps-limit: frame rate limit over the setting, -1 = setting
+    int particles;          // --particles: hd_particles over the setting, -1 = setting
+    int screen_shake;       // --shake: screen_shake_mode over the setting, -1 = setting
+    path effects_trace;     // --effects-trace: log of the effects started and cancelled (tests)
+    int rollback_test;      // --rollback-test: every this many ticks, go back as many and run them again (tests)
 } engine_init_flags;
 
 int engine_init(const engine_init_flags *init_flags); // Init window, audiodevice, etc.

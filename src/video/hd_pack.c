@@ -71,6 +71,26 @@ bool hd_pack_configured_interpolation(void) {
     return configured_interpolation;
 }
 
+static hd_particles configured_particles = HD_PARTICLES_OFF;
+
+void hd_pack_configure_particles(hd_particles particles) {
+    configured_particles = particles >= 0 && particles < HD_PARTICLES_COUNT ? particles : HD_PARTICLES_OFF;
+}
+
+hd_particles hd_pack_configured_particles(void) {
+    return configured_particles;
+}
+
+static int configured_screen_shake = 0;
+
+void hd_pack_configure_screen_shake(int mode) {
+    configured_screen_shake = mode >= 0 && mode < 4 ? mode : 0;
+}
+
+int hd_pack_configured_screen_shake(void) {
+    return configured_screen_shake;
+}
+
 // Split off the next tab-separated field of a line. Returns NULL when the line has no more fields.
 static char *next_field(char **cursor) {
     char *start = *cursor;

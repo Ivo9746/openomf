@@ -83,6 +83,8 @@ const field f_video[] = {
     F_STRING(settings_video, hd_pack, ""),
     F_BOOL(settings_video, widescreen, 0),
     F_BOOL(settings_video, interpolation, 1),
+    F_INT(settings_video, particles, 1),
+    F_INT(settings_video, screen_shake, 1),
 };
 
 const field f_sound[] = {

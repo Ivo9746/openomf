@@ -2,14 +2,19 @@
 #include "audio/audio.h"
 #include "console/console.h"
 #include "controller/controller.h"
+#include "controller/rec_controller.h"
 #include "formats/altpal.h"
 #include "formats/rec.h"
 #include "game/game_player.h"
 #include "game/game_state.h"
 #include "game/gui/osd/osd.h"
+#include "game/presentation/effects.h"
 #include "game/presentation/interpolation.h"
+#include "game/presentation/presentation_events.h"
 #include "game/presentation/presentation_trace.h"
 #include "game/presentation/render_snapshot.h"
+#include "game/presentation/screen_shake.h"
+#include "game/protos/object.h"
 #include "game/protos/scene.h"
 #include "game/utils/settings.h"
 #include "game/utils/state_trace.h"
@@ -24,14 +29,18 @@
 #include "utils/log.h"
 #include "utils/miscmath.h"
 #include "utils/png_writer.h"
+#include "utils/random.h"
 #include "utils/time_fmt.h"
 #include "video/hd_pack.h"
 #include "video/vga_state.h"
 #include "video/video.h"
 #include <SDL.h>
+#include <inttypes.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define MAX_TICKS_PER_FRAME 10
 #define TICK_EXPIRY_MS 100
@@ -43,6 +52,7 @@ static int debug_palette_number = 0;
 static render_snapshot_buffer snapshots;
 static render_snapshot interpolated_snapshot; // too large for the stack
 static interp_stats interpolation_stats;
+static fx_particle particles[EFFECTS_MAX_PARTICLES]; // too large for the stack
 
 int engine_init(const engine_init_flags *init_flags) {
     const settings *setting = settings_get();
@@ -77,6 +87,10 @@ int engine_init(const engine_init_flags *init_flags) {
     if(!presentation_trace_open(&init_flags->presentation_trace)) {
         goto exit_0;
     }
+    if(!effects_trace_open(&init_flags->effects_trace)) {
+        goto exit_0;
+    }
+    effects_reset();
 
     // HD renderer: the pack from --hd-pack, else from the settings, else the "hd" folder in the resource folder.
     path hd_dir;
@@ -91,6 +105,10 @@ int engine_init(const engine_init_flags *init_flags) {
     hd_pack_configure(path_c(&hd_dir), setting->video.hd_art != 0, init_flags->hd_render_height);
     hd_pack_configure_widescreen(init_flags->widescreen || setting->video.widescreen != 0);
     hd_pack_configure_interpolation(!init_flags->no_interpolation && setting->video.interpolation != 0);
+    hd_pack_configure_particles(
+        (hd_particles)(init_flags->particles >= 0 ? init_flags->particles : setting->video.particles));
+    hd_pack_configure_screen_shake(init_flags->screen_shake >= 0 ? init_flags->screen_shake
+                                                                 : setting->video.screen_shake);
 
     // Initialize everything.
     video_scan_renderers();
@@ -147,6 +165,7 @@ exit_2:
 exit_1:
     video_close();
 exit_0:
+    effects_trace_close();
     presentation_trace_close();
     state_trace_close();
     return 1;
@@ -176,6 +195,53 @@ static void engine_snapshot_tick(game_state *gs) {
     render_snapshot_buffer_advance(&snapshots, gs);
     presentation_trace_add_allocations(omf_allocation_count() - allocations);
     presentation_trace_tick(gs, render_snapshot_buffer_current(&snapshots));
+    const render_snapshot *current = render_snapshot_buffer_current(&snapshots);
+    effects_update(current->tick, current->scene_id, state_trace_covers_tick(gs));
+}
+
+// Copy of the snapshot without the classic sparks, oil and scrap, when particles replace them.
+static const render_snapshot *without_debris(const render_snapshot *src) {
+    render_snapshot *dst = &interpolated_snapshot;
+    if(src != dst) {
+        memcpy(dst, src, offsetof(render_snapshot, objects));
+    }
+    int n = 0;
+    for(int i = 0; i < src->count; i++) {
+        if(!src->objects[i].debris) {
+            dst->objects[n++] = src->objects[i];
+        }
+    }
+    dst->count = n;
+    return dst;
+}
+
+// OpenGL3-HD effects: screen shake v2 and particles, at the same time as the objects (alpha).
+static void engine_render_effects_prepare(const render_snapshot *drawn, float alpha) {
+    const render_snapshot *current = render_snapshot_buffer_current(&snapshots);
+    const render_snapshot *previous = render_snapshot_buffer_previous(&snapshots);
+    const screen_shake_mode shake = (screen_shake_mode)hd_pack_configured_screen_shake();
+    if(video_hd_presentation() && shake != SCREEN_SHAKE_CLASSIC) {
+        float x, y;
+        screen_shake_offset(previous, current, alpha, shake, &x, &y);
+        video_move_target_smooth(x, y);
+    } else {
+        video_move_target(drawn->shake_x, drawn->shake_y);
+    }
+}
+
+static void engine_render_particles(float alpha) {
+    if(!video_hd_presentation() || !video_has_particles() || hd_pack_configured_particles() == HD_PARTICLES_OFF) {
+        return;
+    }
+    const render_snapshot *current = render_snapshot_buffer_current(&snapshots);
+    const render_snapshot *previous = render_snapshot_buffer_previous(&snapshots);
+    // The display time in ticks. In a hit pause the tick stands still, and so do the particles.
+    float time = (float)current->tick;
+    if(render_snapshot_can_interpolate(previous, current) && previous->tick != current->tick) {
+        time = (float)previous->tick + clampf(alpha, 0.0f, 1.0f);
+    }
+    const int count = effects_build(time, particles, EFFECTS_MAX_PARTICLES);
+    video_draw_particles(particles, count);
 }
 
 // Draws the game from the current snapshot. The caller may draw more on top, and must call video_render_finish().
@@ -195,9 +261,13 @@ static bool engine_render_game(game_state *gs, float alpha) {
         render_snapshot_interpolate(previous, snapshot, alpha, &interpolated_snapshot, &interpolation_stats);
         snapshot = &interpolated_snapshot;
     }
-    video_move_target(snapshot->shake_x, snapshot->shake_y);
+    if(video_hd_presentation() && hd_pack_configured_particles() == HD_PARTICLES_REPLACE) {
+        snapshot = without_debris(snapshot);
+    }
+    engine_render_effects_prepare(snapshot, alpha);
     video_render_prepare(game_state_get_framebuffer_options(gs));
     game_state_render_snapshot(gs, snapshot);
+    engine_render_particles(alpha);
     return interpolated;
 }
 
@@ -210,6 +280,155 @@ void save_screenshot(const irect *r, unsigned char *data, bool flip) {
         log_error("Screenshot write operation failed (%s)", path_c(&filename));
     }
     omf_free(time);
+}
+
+// Regression tests (--rollback-test): every N ticks of a REC fight, go back N ticks and run them again out of sight,
+// the way netplay does after a late input. The state run again must equal the one it replaces, and the game goes on
+// with it, so the REC's golden traces check every tick after it as well. The global random generator and the object
+// id counter are not part of the game state, so the test saves and restores them (netplay does not; see doc 17).
+static game_state *rollback_base = NULL;
+static uint32_t rollback_base_seed = 0;
+static uint32_t rollback_base_object_id = 0;
+// The controllers are not part of the game state, and the REC controller's direction repeat delay counts down in the
+// static ticks, which are not run again. Their state before each dynamic tick is recorded, and set again before the
+// same tick runs again: the same inputs, as netplay replays its input transcript.
+#define ROLLBACK_MAX_TICKS 1024 // dynamic ticks (hit pauses included) between two rollbacks
+typedef struct rollback_controller {
+    int current, last, repeat, repeat_tick, queued;
+    uint32_t rec_last_tick; // REC controllers read each tick once
+} rollback_controller;
+static rollback_controller rollback_inputs[ROLLBACK_MAX_TICKS][2];
+static uint32_t rollback_input_count = 0;
+static uint32_t rollback_last_tick = UINT32_MAX;
+static uint64_t rollback_count = 0;
+static uint64_t rollback_ticks = 0;
+static uint64_t rollback_mismatches = 0;
+
+static void rollback_drop_base(void) {
+    if(rollback_base != NULL) {
+        game_state_free(rollback_base);
+        omf_free(rollback_base);
+        rollback_base = NULL;
+    }
+}
+
+static void rollback_save_controllers(game_state *gs, rollback_controller saved[2]) {
+    for(int i = 0; i < 2; i++) {
+        const controller *c = game_player_get_ctrl(game_state_get_player(gs, i));
+        if(c != NULL) {
+            rollback_controller *s = &saved[i];
+            s->current = c->current;
+            s->last = c->last;
+            s->repeat = c->repeat;
+            s->repeat_tick = c->repeat_tick;
+            s->queued = c->queued;
+            s->rec_last_tick = c->type == CTRL_TYPE_REC ? rec_controller_get_last_tick(c) : 0;
+        }
+    }
+}
+
+static void rollback_restore_controllers(game_state *gs, const rollback_controller saved[2]) {
+    for(int i = 0; i < 2; i++) {
+        controller *c = game_player_get_ctrl(game_state_get_player(gs, i));
+        if(c != NULL) {
+            c->gs = gs;
+            c->current = saved[i].current;
+            c->last = saved[i].last;
+            c->repeat = saved[i].repeat;
+            c->repeat_tick = saved[i].repeat_tick;
+            c->queued = saved[i].queued;
+            if(c->type == CTRL_TYPE_REC) {
+                rec_controller_set_last_tick(c, saved[i].rec_last_tick);
+            }
+        }
+    }
+}
+
+// Before each dynamic tick: record the controllers for the rollback test.
+static void engine_rollback_record(game_state *gs) {
+    if(rollback_base == NULL) {
+        return;
+    }
+    if(rollback_input_count >= ROLLBACK_MAX_TICKS || gs->int_tick - rollback_base->int_tick != rollback_input_count) {
+        rollback_drop_base(); // too long, or not the ticks that follow the saved state
+        return;
+    }
+    rollback_save_controllers(gs, rollback_inputs[rollback_input_count++]);
+}
+
+static bool rollback_can_test(game_state *gs) {
+    if(!is_rec_playback(gs) || !scene_is_arena(gs->sc) || gs->next_id != gs->this_id || gs->new_state != NULL) {
+        return false;
+    }
+    for(int i = 0; i < 2; i++) {
+        if(game_state_find_object(gs, game_player_get_har_obj_id(game_state_get_player(gs, i))) == NULL) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void engine_rollback_test(game_state **gs_ptr, const engine_init_flags *init_flags) {
+    game_state *gs = *gs_ptr;
+    const int every = init_flags->rollback_test;
+    if(every <= 0) {
+        return;
+    }
+    if(!rollback_can_test(gs)) {
+        rollback_drop_base();
+        return;
+    }
+    if(gs->tick % (uint32_t)every != 0 || gs->tick == rollback_last_tick) {
+        return; // also while a hit pause holds the tick
+    }
+    rollback_last_tick = gs->tick;
+
+    if(rollback_base != NULL && rollback_base->rec_playback_id == gs->rec_playback_id &&
+       rollback_base->tick < gs->tick) {
+        game_state *replay = rollback_base;
+        rollback_base = NULL;
+        const uint32_t seed = rand_get_seed();
+        const uint32_t object_id = object_get_next_id();
+        rand_seed(rollback_base_seed);
+        object_set_next_id(rollback_base_object_id);
+
+        const uint32_t from = replay->tick;
+        replay->offscreen = true;
+        presentation_events_rewind(from);
+        rollback_controller now[2];
+        rollback_save_controllers(gs, now);
+        for(uint32_t i = 0; replay->int_tick < gs->int_tick && i < rollback_input_count; i++) {
+            rollback_restore_controllers(replay, rollback_inputs[i]);
+            game_state_dynamic_tick(replay, false);
+        }
+        rollback_restore_controllers(replay, now);
+        replay->offscreen = false;
+
+        const uint32_t expected = state_trace_full_hash(gs);
+        const uint32_t actual = state_trace_full_hash(replay);
+        if(replay->tick != gs->tick || actual != expected || rand_get_seed() != seed ||
+           object_get_next_id() != object_id) {
+            rollback_mismatches++;
+            log_error("Rollback test: ticks %" PRIu32 "..%" PRIu32 " ran differently the second time: tick %" PRIu32
+                      " hash %08" PRIx32 " (expected tick %" PRIu32 " hash %08" PRIx32 ")",
+                      from, gs->tick, replay->tick, actual, gs->tick, expected);
+        }
+        rollback_count++;
+        rollback_ticks += gs->tick - from;
+
+        // Go on with the state that was run again
+        replay->shake_offset_x = gs->shake_offset_x;
+        replay->shake_offset_y = gs->shake_offset_y;
+        gs->new_state = replay;
+        engine_check_and_replace_game_state(gs_ptr);
+        gs = *gs_ptr;
+    }
+
+    rollback_base = omf_calloc(1, sizeof(game_state));
+    game_state_clone(gs, rollback_base);
+    rollback_base_seed = rand_get_seed();
+    rollback_base_object_id = object_get_next_id();
+    rollback_input_count = 0;
 }
 
 // Regression tests (--screenshot-at): the frame is drawn right after the requested arena tick, so its
@@ -770,9 +989,11 @@ void engine_run(const engine_init_flags *init_flags) {
             has_dynamic = dynamic_wait >= dyntick_ms;
             if(has_dynamic) {
                 engine_benchmark_tick(init_flags);
+                engine_rollback_record(gs);
                 game_state_dynamic_tick(gs, false);
                 // check if we need to replace the game state
                 engine_check_and_replace_game_state(&gs);
+                engine_rollback_test(&gs, init_flags);
                 engine_snapshot_tick(gs);
                 engine_take_test_screenshots(gs, init_flags);
                 engine_scene_tour(gs, init_flags, true);
@@ -815,10 +1036,23 @@ void engine_run(const engine_init_flags *init_flags) {
         }
     }
 
-    // Free scene object
+    // Free scene object. A rollback test's saved state shares data with it: free that first.
+    rollback_drop_base();
     game_state_free(gs);
     omf_free(gs);
     engine_benchmark_report();
+    if(init_flags->rollback_test > 0) {
+        log_info("Rollback test: %llu rollbacks, %llu ticks run again, %llu mismatches",
+                 (unsigned long long)rollback_count, (unsigned long long)rollback_ticks,
+                 (unsigned long long)rollback_mismatches);
+    }
+    const effects_stats *fx = effects_get_stats();
+    if(fx->bursts > 0) {
+        log_info("Effects: %llu bursts (%llu started late), %llu events after a rollback already shown, %llu bursts "
+                 "cancelled, %llu particles not drawn",
+                 (unsigned long long)fx->bursts, (unsigned long long)fx->late, (unsigned long long)fx->matched,
+                 (unsigned long long)fx->cancelled, (unsigned long long)fx->dropped);
+    }
     if(interpolation_stats.frames > 0) {
         log_info("Interpolation: %llu frames drawn between two ticks; %llu objects moved, %llu new, %llu jumped "
                  "more than %d units; %llu frames drawn as the last tick (scene change, rewind)",
@@ -841,6 +1075,7 @@ void engine_close(void) {
     video_close();
     vga_state_close();
     modmanager_shutdown();
+    effects_trace_close();
     presentation_trace_close();
     state_trace_close();
     log_info("Engine deinit successful.");

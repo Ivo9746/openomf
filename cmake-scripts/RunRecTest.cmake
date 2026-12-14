@@ -4,6 +4,9 @@
 # Set the environment variable OMF_UPDATE_GOLDENS=1 to (re)write the golden trace instead of comparing.
 # With -DMOD_PACK=<zip>, that mod is installed first (the HD placeholder pack). Its art may only change what is drawn,
 # so the run must still match the same goldens, which are then never rewritten.
+# With -DROLLBACK=<ticks>, every <ticks> ticks of a fight the game goes back as many ticks and runs them again out of
+# sight (--rollback-test). The run must still match the same goldens, every run-again state must equal the one it
+# replaces, and the effects trace must show each presentation event exactly once: none missing, none twice.
 
 foreach(_var OPENOMF RESOURCE_DIR REC GOLDEN PRESENTATION_GOLDEN WORK_DIR)
     if(NOT DEFINED ${_var})
@@ -23,6 +26,11 @@ if(DEFINED MOD_PACK)
     file(COPY "${MOD_PACK}" DESTINATION "${WORK_DIR}/state/mods")
     set(_log_level INFO) # to check below that the pack's sprites were used
 endif()
+set(_extra_args "")
+if(DEFINED ROLLBACK)
+    set(_log_level INFO) # for the rollback summary
+    set(_extra_args "--rollback-test=${ROLLBACK}" --effects-trace "${WORK_DIR}/effects.trace")
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/NoControllers.cmake")
 set(ENV{OPENOMF_RESOURCE_PATH} "${RESOURCE_DIR}")
 set(ENV{OPENOMF_STATE_PATH} "${WORK_DIR}/state")
@@ -32,7 +40,8 @@ set(_trace "${WORK_DIR}/state.trace")
 set(_events "${WORK_DIR}/presentation.events")
 execute_process(
     COMMAND "${OPENOMF}" --force-audio-backend=NULL --force-renderer=NULL --log-level=${_log_level} --warp --seed=1
-            --state-trace "${_trace}" --presentation-trace "${_events}" --play "${REC}" --play-description "${DESCRIPTION}"
+            --state-trace "${_trace}" --presentation-trace "${_events}" ${_extra_args} --play "${REC}"
+            --play-description "${DESCRIPTION}"
     WORKING_DIRECTORY "${WORK_DIR}"
     RESULT_VARIABLE _result
     OUTPUT_VARIABLE _output
@@ -76,7 +85,24 @@ if(NOT _actual_events MATCHES "# allocations 0\n$")
     message(FATAL_ERROR "Drawing allocated memory, or the presentation trace is incomplete: '${_allocations}' in ${_events}")
 endif()
 
-if("$ENV{OMF_UPDATE_GOLDENS}" STREQUAL "1" AND NOT DEFINED MOD_PACK)
+if(DEFINED ROLLBACK)
+    file(STRINGS "${WORK_DIR}/state/openomf.log" _summary REGEX "Rollback test: ")
+    if(NOT _summary MATCHES "Rollback test: ([0-9]+) rollbacks, [0-9]+ ticks run again, ([0-9]+) mismatches")
+        message(FATAL_ERROR "No rollback test summary in ${WORK_DIR}/state/openomf.log")
+    endif()
+    set(_rollbacks ${CMAKE_MATCH_1})
+    set(_mismatches ${CMAKE_MATCH_2})
+    if(NOT _mismatches EQUAL 0)
+        file(STRINGS "${WORK_DIR}/state/openomf.log" _errors REGEX "Rollback test: ticks")
+        list(JOIN _errors "\n" _errors)
+        message(FATAL_ERROR "Ticks ran differently after going back in time:\n${_errors}")
+    endif()
+    if(_rollbacks EQUAL 0)
+        message(FATAL_ERROR "The rollback test never went back in time in ${REC}")
+    endif()
+endif()
+
+if("$ENV{OMF_UPDATE_GOLDENS}" STREQUAL "1" AND NOT DEFINED MOD_PACK AND NOT DEFINED ROLLBACK)
     get_filename_component(_presentation_dir "${PRESENTATION_GOLDEN}" DIRECTORY)
     file(MAKE_DIRECTORY "${_presentation_dir}")
     file(WRITE "${PRESENTATION_GOLDEN}" "${_actual_events}")
@@ -116,5 +142,18 @@ if(NOT _actual_events STREQUAL _expected_events)
     first_trace_difference("${_expected_events}" "${_actual_events}" _first)
     message(FATAL_ERROR "Presentation events differ from golden ${PRESENTATION_GOLDEN}\nFirst difference at ${_first}\n"
                         "Actual events kept at ${_events}")
+endif()
+if(DEFINED ROLLBACK)
+    # Effects: the event lines of the presentation golden, each once, and no effect cancelled
+    string(REGEX REPLACE "[^\n]* (hud|shake) [^\n]*\n" "" _expected_effects "${_expected_events}")
+    string(REGEX REPLACE "#[^\n]*\n" "" _expected_effects "${_expected_effects}")
+    file(READ "${WORK_DIR}/effects.trace" _actual_effects)
+    if(NOT _actual_effects STREQUAL _expected_effects)
+        include("${CMAKE_CURRENT_LIST_DIR}/TraceDiff.cmake")
+        first_trace_difference("${_expected_effects}" "${_actual_effects}" _first)
+        message(FATAL_ERROR "Effects were missing, doubled or cancelled after going back in time\n"
+                            "First difference at ${_first}\nActual effects kept at ${WORK_DIR}/effects.trace")
+    endif()
+    message(STATUS "${_rollbacks} rollbacks: every state run again was the same, each effect shown once")
 endif()
 message(STATUS "Assertions passed; state trace and presentation events match the goldens")

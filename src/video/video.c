@@ -234,6 +234,14 @@ void video_move_target(int x, int y) {
     current_renderer.move_target(current_renderer.ctx, x, y);
 }
 
+void video_move_target_smooth(float x, float y) {
+    if(current_renderer.move_target_smooth != NULL) {
+        current_renderer.move_target_smooth(current_renderer.ctx, x, y);
+    } else {
+        current_renderer.move_target(current_renderer.ctx, (int)x, (int)y);
+    }
+}
+
 void video_get_state(int *w, int *h, bool *fs, bool *vsync, int *aspect, int *fb_scale) {
     current_renderer.get_context_state(current_renderer.ctx, w, h, fs, vsync, aspect, fb_scale);
 }
@@ -302,6 +310,16 @@ void video_set_anchor_amount(video_anchor anchor, float amount) {
 
 bool video_hd_presentation(void) {
     return current_renderer.hd_presentation;
+}
+
+bool video_has_particles(void) {
+    return current_renderer.draw_particles != NULL;
+}
+
+void video_draw_particles(const video_particle *particles, int count) {
+    if(current_renderer.draw_particles != NULL) {
+        current_renderer.draw_particles(current_renderer.ctx, particles, count);
+    }
 }
 
 uint64_t video_last_present(void) {

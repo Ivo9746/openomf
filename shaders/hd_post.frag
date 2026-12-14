@@ -9,11 +9,15 @@
 // Where the classic image differs from the plain one, something was drawn over the pixel with a framebuffer
 // effect (a shadow, a translucent sprite, an additive overlay). The same change is applied to the HD colour with
 // transfer(). Where there is no HD art the result is the classic pixel itself.
+//
+// Particles (hd_particle.frag), when there are any, go over the result: premultiplied, so light adds and smoke covers.
 
 in vec2 tex_coord;
 uniform sampler2D classic;
 uniform sampler2D plain;
 uniform sampler2D hd;
+uniform sampler2D fx;
+uniform int has_fx;
 
 layout (location = 0) out vec4 color;
 
@@ -31,10 +35,16 @@ void main() {
     vec4 f = texture(classic, tex_coord);
     vec4 p = texture(plain, tex_coord);
     vec4 h = texture(hd, tex_coord);
+    vec4 result;
     if(h.a <= 0.0) {
-        color = f; // exactly the Original renderer's pixel
-        return;
+        result = f; // exactly the Original renderer's pixel
+    } else {
+        vec3 c = h.rgb + (1.0 - h.a) * p.rgb;
+        result = vec4(transfer(c, f.rgb, p.rgb), 1.0);
     }
-    vec3 c = h.rgb + (1.0 - h.a) * p.rgb;
-    color = vec4(transfer(c, f.rgb, p.rgb), 1.0);
+    if(has_fx != 0) {
+        vec4 x = texture(fx, tex_coord);
+        result.rgb = clamp(x.rgb + (1.0 - x.a) * result.rgb, 0.0, 1.0);
+    }
+    color = result;
 }

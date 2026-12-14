@@ -55,10 +55,7 @@ void har_free(object *obj) {
 
 // Tell the presentation side (effects, lights, camera) what happened. Never read back by the simulation.
 static void present_har_event(const har_event *event, game_state *gs) {
-    if(gs->offscreen) {
-        return; // Netplay is re-simulating ticks that were already shown
-    }
-    presentation_event out;
+    presentation_event out = {0};
     switch(event->type) {
         case HAR_EVENT_TAKE_HIT:
             out.type = PRESENTATION_EVENT_HIT;
@@ -104,6 +101,8 @@ static void present_har_event(const har_event *event, game_state *gs) {
     out.player_id = event->player_id;
     out.tick = gs->tick;
     out.pos = object_get_pos(obj);
+    out.direction = (int8_t)object_get_direction(obj);
+    out.replayed = gs->offscreen; // netplay is running ticks again out of sight
 
     // Throws have no hit pixel: the collision code leaves their coordinate at (0, 0), which is outside the arena.
     const bool is_impact = out.type <= PRESENTATION_EVENT_BLOCK_PROJECTILE;

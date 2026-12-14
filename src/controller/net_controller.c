@@ -8,6 +8,7 @@
 
 #include "controller/net_controller.h"
 #include "game/game_state_type.h"
+#include "game/presentation/presentation_events.h"
 #include "game/protos/scene.h"
 #include "game/scenes/arena.h"
 #include "game/utils/serial.h"
@@ -385,6 +386,7 @@ int rewind_and_replay(wtf *data, controller *ctrl) {
     }
 
     gs->offscreen = true;
+    presentation_events_rewind(gs->tick); // effects of the ticks run again are matched with those already shown
 
     while(gs->tick < gs_current->tick) {
         if(ev && ev->tick == gs->tick - data->local_proposal) {

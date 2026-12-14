@@ -58,6 +58,7 @@ typedef struct snap_object {
     uint8_t pal_limit;
     bool casts_shadow;
     uint8_t anchor; ///< video_anchor: playfield, or HUD at an edge of a widescreen view
+    bool debris;    ///< Classic sparks, oil and scrap (LAYER_SCRAP), which HD particles can replace
 } snap_object;
 
 typedef struct snap_hud_player {
@@ -79,6 +80,8 @@ typedef struct render_snapshot {
     int ms_per_tick;
     int shake_x; ///< Screen offset for this tick, in 320x200 units
     int shake_y;
+    int shake_h; ///< Screen shake counters: ticks left, and how strong (screen shake v2 draws from these)
+    int shake_v;
     const surface *background;
     snap_hud hud;
     int count;

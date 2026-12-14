@@ -123,6 +123,12 @@ When the original game data is available (`-DOMF_TEST_ASSETS=/path/to/openomf-as
 - `shot-interp.<NAME>` (labels `shot` and `interp`, only with Mesa): OpenGL3-HD without a pack, each capture drawn halfway
   between two ticks (`--screenshot-alpha=0.5`), against `rectests/screenshots-interp/<NAME>/`. `shot-interp-off.AIR-HIT`
   checks that `--no-interpolation` gives the Original images. See `docs/hd-remaster/16-phase6-results.md`.
+- `shot-fx.<NAME>` (labels `shot` and `fx`, only with Mesa): OpenGL3-HD without a pack, with particles and smooth
+  screen shake, captures halfway between two ticks just after hits, blocks, wall slams and a destruction, against
+  `rectests/screenshots-fx/<NAME>/`. All other screenshot tests run with `--particles=off --shake=classic`.
+- `rollback.<NAME>` (label `rollback`): each REC with `--rollback-test=7`: every 7 ticks of a fight the game goes back
+  and runs the ticks again out of sight. The states must be the same, the goldens must still match, and each effect
+  must be shown exactly once. See `docs/hd-remaster/17-phase7-results.md`.
 
 The screenshot tests need Mesa's software rasterizer (llvmpipe), so the images do not depend on the GPU or
 its driver. The test refuses to compare when the log shows any other GL renderer.

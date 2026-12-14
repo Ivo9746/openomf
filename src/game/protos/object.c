@@ -16,6 +16,14 @@
 
 static uint32_t object_id = 1;
 
+uint32_t object_get_next_id(void) {
+    return object_id;
+}
+
+void object_set_next_id(uint32_t id) {
+    object_id = id;
+}
+
 /** \brief Creates a new, empty object.
  * \param obj Object handle
  * \param gs Game state handle

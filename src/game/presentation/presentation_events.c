@@ -9,6 +9,13 @@ void presentation_events_push(const presentation_event *event) {
     events_written++;
 }
 
+void presentation_events_rewind(uint32_t tick) {
+    presentation_event event = {0};
+    event.type = PRESENTATION_EVENT_REWIND;
+    event.tick = tick;
+    presentation_events_push(&event);
+}
+
 uint32_t presentation_events_cursor(void) {
     return events_written;
 }
@@ -29,7 +36,7 @@ bool presentation_events_read(uint32_t *cursor, presentation_event *event) {
 const char *presentation_event_name(presentation_event_type type) {
     static const char *const names[PRESENTATION_EVENT_TYPE_COUNT] = {
         "hit",  "hit-projectile", "hit-hazard", "block",       "block-projectile", "wall", "land",
-        "stun", "defeat",         "scrap",      "destruction",
+        "stun", "defeat",         "scrap",      "destruction",      "rewind",
     };
     return type < PRESENTATION_EVENT_TYPE_COUNT ? names[type] : "unknown";
 }

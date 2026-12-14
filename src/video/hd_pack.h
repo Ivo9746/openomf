@@ -51,6 +51,21 @@ bool hd_pack_configured_widescreen(void);
 void hd_pack_configure_interpolation(bool interpolation);
 bool hd_pack_configured_interpolation(void);
 
+/** @brief OpenGL3-HD particles: none, over the classic sparks and scrap, or instead of them. */
+typedef enum hd_particles
+{
+    HD_PARTICLES_OFF = 0,
+    HD_PARTICLES_ON,
+    HD_PARTICLES_REPLACE,
+    HD_PARTICLES_COUNT
+} hd_particles;
+void hd_pack_configure_particles(hd_particles particles);
+hd_particles hd_pack_configured_particles(void);
+
+/** @brief OpenGL3-HD screen shake: a screen_shake_mode (game/presentation/screen_shake.h). */
+void hd_pack_configure_screen_shake(int mode);
+int hd_pack_configured_screen_shake(void);
+
 /**
  * @brief Open a compiled pack: read and check atlas.tsv. Texture arrays are read later, on demand.
  * @return The pack, or NULL (logged) when the folder has no valid atlas.tsv.

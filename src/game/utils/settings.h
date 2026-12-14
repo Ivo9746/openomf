@@ -57,6 +57,8 @@ typedef struct {
     char *hd_pack;     // OpenGL3-HD: compiled HD pack folder ("": the "hd" folder in the resource folder)
     int widescreen;    // OpenGL3-HD: arenas fill the window up to 21:9 (with the 4:3 aspect setting)
     int interpolation; // OpenGL3-HD: draw objects between the last two ticks (smooth motion)
+    int particles;     // OpenGL3-HD: 0 off, 1 particles over the classic effects, 2 particles replace them
+    int screen_shake;  // OpenGL3-HD: screen_shake_mode (0 classic, 1 smooth, 2 reduced, 3 off)
 } settings_video;
 
 typedef struct {
