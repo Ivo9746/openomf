@@ -35,20 +35,36 @@ jobs:
       - name: Get OpenOMF assets
         uses: ./.github/actions/assets
 
+      # A failed build also writes its error lines as annotations: unlike the log, those can be read without signing
+      # in (GET /repos/{owner}/{repo}/check-runs/{job id}/annotations). GitHub keeps 10 error annotations per step:
+      # the first 8 distinct error lines, and one with the context of the first errors.
       - name: Build
         run: |
-          cmake -DCMAKE_C_COMPILER=gcc \
-                -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
-                -DUSE_TESTS=On \
-                -DUSE_TOOLS=On \
-                -DUSE_MINIUPNPC=Off \
-                -DUSE_NATPMP=Off \
-                -DOMF_TEST_ASSETS="$GITHUB_WORKSPACE/openomf-assets.zip" \
-                -DOMF_SCREENSHOT_TESTS=On \
-                -G "Ninja Multi-Config" \
-                -S . -B build-hd
-          cmake --build build-hd --config Debug -j $(nproc)
-          cmake --build build-hd --config Release -j $(nproc)
+          status=0
+          {
+            cmake -DCMAKE_C_COMPILER=gcc \
+                  -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
+                  -DUSE_TESTS=On \
+                  -DUSE_TOOLS=On \
+                  -DUSE_MINIUPNPC=Off \
+                  -DUSE_NATPMP=Off \
+                  -DOMF_TEST_ASSETS="$GITHUB_WORKSPACE/openomf-assets.zip" \
+                  -DOMF_SCREENSHOT_TESTS=On \
+                  -G "Ninja Multi-Config" \
+                  -S . -B build-hd &&
+            cmake --build build-hd --config Debug -j $(nproc) &&
+            cmake --build build-hd --config Release -j $(nproc)
+          } 2>&1 | tee build.log || status=$?
+          if [ "$status" -ne 0 ]; then
+            pattern='error:|Error|undefined reference|FAILED:'
+            grep -E "$pattern" build.log | sort -u | head -8 | while IFS= read -r line; do
+              echo "::error title=Build error::${line//%/%25}"
+            done
+            context=$(grep -E -m 8 -B 2 -A 10 "$pattern" build.log | head -120 |
+                      awk '{ gsub(/%/, "%25"); gsub(/\r/, ""); printf "%s%%0A", $0 }')
+            echo "::error title=Build log around the first errors::${context}"
+          fi
+          exit $status
 
       - name: Test Debug
         run: ctest --test-dir build-hd -C Debug -j $(nproc) -LE shot --output-on-failure --no-tests=error
