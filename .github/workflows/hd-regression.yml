@@ -66,20 +66,37 @@ jobs:
           fi
           exit $status
 
+      # Failed tests are written as annotations too (.github/scripts/annotate-ctest.sh).
       - name: Test Debug
-        run: ctest --test-dir build-hd -C Debug -j $(nproc) -LE shot --output-on-failure --no-tests=error
+        run: |
+          status=0
+          ctest --test-dir build-hd -C Debug -j $(nproc) -LE shot --output-on-failure --no-tests=error 2>&1 |
+            tee ctest-debug.log || status=$?
+          [ "$status" -eq 0 ] || bash .github/scripts/annotate-ctest.sh ctest-debug.log "Test Debug"
+          exit $status
 
       - name: Test Release
         if: ${{ !cancelled() }}
-        run: ctest --test-dir build-hd -C Release -j $(nproc) -LE shot --output-on-failure --no-tests=error
+        run: |
+          status=0
+          ctest --test-dir build-hd -C Release -j $(nproc) -LE shot --output-on-failure --no-tests=error 2>&1 |
+            tee ctest-release.log || status=$?
+          [ "$status" -eq 0 ] || bash .github/scripts/annotate-ctest.sh ctest-release.log "Test Release"
+          exit $status
 
       - name: Test screenshots
         if: ${{ !cancelled() }}
         run: |
           xvfb-run -a -s "-screen 0 1280x1024x24" env LIBGL_ALWAYS_SOFTWARE=1 glxinfo -B
           for config in Debug Release; do
+            status=0
             xvfb-run -a -s "-screen 0 1280x1024x24" \
-              ctest --test-dir build-hd -C $config -L shot -j $(nproc) --output-on-failure --no-tests=error || failed=1
+              ctest --test-dir build-hd -C $config -L shot -j $(nproc) --output-on-failure --no-tests=error 2>&1 |
+              tee ctest-shot-$config.log || status=$?
+            if [ "$status" -ne 0 ]; then
+              failed=1
+              bash .github/scripts/annotate-ctest.sh ctest-shot-$config.log "Test screenshots $config" 3
+            fi
           done
           exit ${failed:-0}
 
