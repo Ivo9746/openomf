@@ -44,6 +44,9 @@ jobs:
       # the first 8 distinct error lines, and one with the context of the first errors.
       - name: Build
         run: |
+          target=$(gcc -Q --help=target | awk '$1 == "-march=" || $1 == "-mtune=" || $1 == "-mfma" { print $1 $2 }' |
+                   paste -sd ' ')
+          echo "::notice title=gcc target::$(gcc --version | head -n 1): ${target}"
           status=0
           {
             cmake -DCMAKE_C_COMPILER=gcc \
