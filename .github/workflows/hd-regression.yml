@@ -21,6 +21,10 @@ jobs:
     name: Linux
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    # "bash" runs the steps with -eo pipefail: without pipefail, "ctest ... | tee" would report tee's exit status.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
 
