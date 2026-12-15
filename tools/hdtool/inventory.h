@@ -6,8 +6,10 @@
 #define HDTOOL_INVENTORY_H
 
 #include "resources/frame_key.h"
+#include "utils/compat.h"
 #include "video/vga_palette.h"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // Palette indices 0-47 are the three player colour ranges (16 shades each): the colormask regions. They hold the
@@ -50,5 +52,11 @@ void hd_inventory_free(hd_inventory *inv);
 
 /** Index of the frame with this path key, or -1. */
 int hd_inventory_find_path(const hd_inventory *inv, const char *path);
+
+/**
+ * snprintf() for file names and paths: if the result does not fit in `size` bytes, exits the tool with an error
+ * instead of going on with a cut-off name.
+ */
+void path_printf(char *out, size_t size, const char *fmt, ...) ATTR_FORMAT_PRINTF(3, 4);
 
 #endif // HDTOOL_INVENTORY_H

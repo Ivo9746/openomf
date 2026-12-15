@@ -39,7 +39,7 @@
 
 static void make_dirs(const char *dir) {
     char buf[1024];
-    snprintf(buf, sizeof(buf), "%s", dir);
+    path_printf(buf, sizeof(buf), "%s", dir);
     for(char *c = buf + 1; *c; c++) {
         if(*c == '/' || *c == '\\') {
             char keep = *c;
@@ -61,7 +61,7 @@ static void make_dirs(const char *dir) {
 
 static void make_parent_dirs(const char *file) {
     char buf[1024];
-    snprintf(buf, sizeof(buf), "%s", file);
+    path_printf(buf, sizeof(buf), "%s", file);
     char *slash = strrchr(buf, '/');
     if(slash != NULL) {
         *slash = '\0';
@@ -263,9 +263,9 @@ static int cmd_export(const hd_inventory *inv, const char *out_dir) {
         for(int p = 0; p < f->w * f->h; p++) {
             preview_color(f, f->pixels[p], &rgba[(size_t)p * 4]);
         }
-        snprintf(file, sizeof(file), "%s/frames/%s.png", out_dir, f->path);
+        path_printf(file, sizeof(file), "%s/frames/%s.png", out_dir, f->path);
         bool ok = write_rgba(file, f->w, f->h, rgba);
-        snprintf(file, sizeof(file), "%s/frames/%s.indexed.png", out_dir, f->path);
+        path_printf(file, sizeof(file), "%s/frames/%s.indexed.png", out_dir, f->path);
         ok = ok && write_indexed(file, f->w, f->h, f->palette, f->pixels);
         if(!ok) {
             fprintf(stderr, "hdtool: cannot write %s\n", file);
@@ -284,8 +284,8 @@ static int cmd_export(const hd_inventory *inv, const char *out_dir) {
               strcmp(inv->frames[j].key.file, inv->frames[i].key.file) == 0) {
             j++;
         }
-        snprintf(file, sizeof(file), "%s/sheets/%s/%s%u.png", out_dir, inv->frames[i].key.file,
-                 inv->frames[i].key.source == FRAME_SOURCE_AF ? "move" : "anim", (unsigned)inv->frames[i].key.anim);
+        path_printf(file, sizeof(file), "%s/sheets/%s/%s%u.png", out_dir, inv->frames[i].key.file,
+                    inv->frames[i].key.source == FRAME_SOURCE_AF ? "move" : "anim", (unsigned)inv->frames[i].key.anim);
         if(!write_sheet(inv, i, j, file)) {
             fprintf(stderr, "hdtool: cannot write %s\n", file);
             return 2;
@@ -295,7 +295,7 @@ static int cmd_export(const hd_inventory *inv, const char *out_dir) {
     }
 
     // Manifest
-    snprintf(file, sizeof(file), "%s/manifest.json", out_dir);
+    path_printf(file, sizeof(file), "%s/manifest.json", out_dir);
     FILE *out = fopen(file, "wb");
     if(out == NULL) {
         fprintf(stderr, "hdtool: cannot write %s\n", file);
@@ -347,16 +347,16 @@ static int cmd_export(const hd_inventory *inv, const char *out_dir) {
 // Where a pack keeps the art of a frame: images used by several frames are stored once, by fingerprint.
 static void art_base(const hd_frame *f, const hd_frame *first, char *out, size_t size, const char *pack_dir) {
     if(first->uses > 1) {
-        snprintf(out, size, "%s/by-fingerprint/%s", pack_dir, f->fingerprint_hex);
+        path_printf(out, size, "%s/by-fingerprint/%s", pack_dir, f->fingerprint_hex);
     } else {
-        snprintf(out, size, "%s/%s", pack_dir, f->path);
+        path_printf(out, size, "%s/%s", pack_dir, f->path);
     }
 }
 
 static int cmd_placeholder(const hd_inventory *inv, const char *pack_dir, int scale) {
     make_dirs(pack_dir);
     char file[1024];
-    snprintf(file, sizeof(file), "%s/pack.ini", pack_dir);
+    path_printf(file, sizeof(file), "%s/pack.ini", pack_dir);
     FILE *ini = fopen(file, "wb");
     if(ini == NULL) {
         fprintf(stderr, "hdtool: cannot write %s\n", file);
@@ -389,13 +389,13 @@ static int cmd_placeholder(const hd_inventory *inv, const char *pack_dir, int sc
         }
         char base[1024];
         art_base(f, f, base, sizeof(base), pack_dir);
-        snprintf(file, sizeof(file), "%s.png", base);
+        path_printf(file, sizeof(file), "%s.png", base);
         bool ok = write_rgba(file, w, h, rgba);
         if(ok && image_has_colormask(inv, f)) {
             for(int p = 0; p < w * h; p++) {
                 mask_color(cur[p], &rgba[(size_t)p * 4]);
             }
-            snprintf(file, sizeof(file), "%s.mask.png", base);
+            path_printf(file, sizeof(file), "%s.mask.png", base);
             ok = write_rgba(file, w, h, rgba);
         }
         free(rgba);
@@ -497,7 +497,7 @@ static void find_orphans(const char *dir, const char *rel, const name_set *used,
         const char *name = str_c(&fn);
         if(strcmp(name, ".") != 0 && strcmp(name, "..") != 0) {
             char child_rel[1024];
-            snprintf(child_rel, sizeof(child_rel), "%s%s%s", rel, rel[0] ? "/" : "", name);
+            path_printf(child_rel, sizeof(child_rel), "%s%s%s", rel, rel[0] ? "/" : "", name);
             if(path_is_directory(entry)) {
                 find_orphans(path_c(entry), child_rel, used, r, orphans);
             } else if(strcmp(child_rel, "pack.ini") != 0 && !name_set_has(used, child_rel)) {
@@ -539,7 +539,7 @@ static int budget_index(budget *budgets, int *count, const char *file) {
     }
     budget *b = &budgets[*count];
     memset(b, 0, sizeof(*b));
-    snprintf(b->file, sizeof(b->file), "%s", file);
+    path_printf(b->file, sizeof(b->file), "%s", file);
     return (*count)++;
 }
 
@@ -585,7 +585,7 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
     }
     char file[1024];
     frame_settings pack = {0, {0, 0, 0, 0}};
-    snprintf(file, sizeof(file), "%s/pack.ini", pack_dir);
+    path_printf(file, sizeof(file), "%s/pack.ini", pack_dir);
     if(!read_settings(file, &pack, true) || pack.scale < 1) {
         say(&r, "error: %s is missing or has no valid scale\n", file);
         if(r.out != NULL) {
@@ -615,13 +615,13 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
 
         // Resolve: by fingerprint first, then by path key
         char base[1024], rel[1024];
-        snprintf(rel, sizeof(rel), "by-fingerprint/%s", f->fingerprint_hex);
-        snprintf(base, sizeof(base), "%s/%s", pack_dir, rel);
-        snprintf(file, sizeof(file), "%s.png", base);
+        path_printf(rel, sizeof(rel), "by-fingerprint/%s", f->fingerprint_hex);
+        path_printf(base, sizeof(base), "%s/%s", pack_dir, rel);
+        path_printf(file, sizeof(file), "%s.png", base);
         if(!file_exists(file)) {
-            snprintf(rel, sizeof(rel), "%s", f->path);
-            snprintf(base, sizeof(base), "%s/%s", pack_dir, rel);
-            snprintf(file, sizeof(file), "%s.png", base);
+            path_printf(rel, sizeof(rel), "%s", f->path);
+            path_printf(base, sizeof(base), "%s/%s", pack_dir, rel);
+            path_printf(file, sizeof(file), "%s.png", base);
             if(!file_exists(file)) {
                 if(missing < 20) {
                     say(&r, "  missing: %s (fingerprint %s)\n", f->path, f->fingerprint_hex);
@@ -646,18 +646,18 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
         checked[checked_count++] = omf_strdup(rel);
 
         char used_name[1100];
-        snprintf(used_name, sizeof(used_name), "%s.png", rel);
+        path_printf(used_name, sizeof(used_name), "%s.png", rel);
         name_set_add(&used, used_name);
-        snprintf(file, sizeof(file), "%s.mask.png", base);
+        path_printf(file, sizeof(file), "%s.mask.png", base);
         const bool has_mask = file_exists(file);
         if(has_mask) {
-            snprintf(used_name, sizeof(used_name), "%s.mask.png", rel);
+            path_printf(used_name, sizeof(used_name), "%s.mask.png", rel);
             name_set_add(&used, used_name); // belongs to this frame, also if the art itself has a problem
         }
         frame_settings fs = pack;
-        snprintf(file, sizeof(file), "%s.ini", base);
+        path_printf(file, sizeof(file), "%s.ini", base);
         if(file_exists(file)) {
-            snprintf(used_name, sizeof(used_name), "%s.ini", rel);
+            path_printf(used_name, sizeof(used_name), "%s.ini", rel);
             name_set_add(&used, used_name);
             if(!read_settings(file, &fs, false) || fs.scale < 1) {
                 say(&r, "  error: %s cannot be read\n", file);
@@ -665,7 +665,7 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
                 continue;
             }
         }
-        snprintf(file, sizeof(file), "%s.png", base);
+        path_printf(file, sizeof(file), "%s.png", base);
         int aw = 0, ah = 0;
         uint8_t *rgba = read_rgba(file, &aw, &ah);
         if(rgba == NULL) {
@@ -695,7 +695,7 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
         cost->rgba_bytes = (double)aw * ah * 4.0;
         cost->bc7_bytes = bc7_size(aw, ah);
 
-        snprintf(file, sizeof(file), "%s.mask.png", base);
+        path_printf(file, sizeof(file), "%s.mask.png", base);
         if(has_mask) {
             int mw = 0, mh = 0;
             uint8_t *mask = read_rgba(file, &mw, &mh);
@@ -892,11 +892,11 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
         }
         pack_image *img = &images[count];
         img->frame = i;
-        snprintf(img->rel, sizeof(img->rel), "by-fingerprint/%s", f->fingerprint_hex);
-        snprintf(file, sizeof(file), "%s/%s.png", pack_dir, img->rel);
+        path_printf(img->rel, sizeof(img->rel), "by-fingerprint/%s", f->fingerprint_hex);
+        path_printf(file, sizeof(file), "%s/%s.png", pack_dir, img->rel);
         if(!file_exists(file)) {
-            snprintf(img->rel, sizeof(img->rel), "%s", f->path);
-            snprintf(file, sizeof(file), "%s/%s.png", pack_dir, img->rel);
+            path_printf(img->rel, sizeof(img->rel), "%s", f->path);
+            path_printf(file, sizeof(file), "%s/%s.png", pack_dir, img->rel);
         }
         png_image probe;
         memset(&probe, 0, sizeof(probe));
@@ -909,7 +909,7 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
         img->w = (int)probe.width;
         img->h = (int)probe.height;
         png_image_free(&probe);
-        snprintf(file, sizeof(file), "%s/%s.mask.png", pack_dir, img->rel);
+        path_printf(file, sizeof(file), "%s/%s.mask.png", pack_dir, img->rel);
         img->mask = file_exists(file);
         if(img->w + 2 * PACK_GUTTER > PACK_PAGE_SIZE || img->h + 2 * PACK_GUTTER > PACK_PAGE_SIZE) {
             fprintf(stderr, "hdtool: %s is %dx%d, larger than an atlas page\n", f->path, img->w, img->h);
@@ -972,7 +972,7 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
             if(kind == 1 && !img->mask) {
                 continue;
             }
-            snprintf(file, sizeof(file), "%s/%s%s.png", pack_dir, img->rel, kind == 1 ? ".mask" : "");
+            path_printf(file, sizeof(file), "%s/%s%s.png", pack_dir, img->rel, kind == 1 ? ".mask" : "");
             int w = 0, h = 0;
             uint8_t *rgba = read_rgba(file, &w, &h);
             if(rgba == NULL || w != img->w || h != img->h) {
@@ -995,7 +995,7 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
             free(rgba);
         }
         if(ok) {
-            snprintf(file, sizeof(file), "%s/%s%s.ktx2", out_dir, file_stem, kind == 1 ? ".mask" : "");
+            path_printf(file, sizeof(file), "%s/%s%s.ktx2", out_dir, file_stem, kind == 1 ? ".mask" : "");
             ok = write_ktx2(file, page_size, pages, data);
             *bytes += (double)page_bytes * pages;
         }
@@ -1033,7 +1033,7 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
 static int cmd_pack(const hd_inventory *inv, const char *pack_dir, const char *out_dir, int nfiles, char **files) {
     make_dirs(out_dir);
     char file[1024];
-    snprintf(file, sizeof(file), "%s/atlas.tsv", out_dir);
+    path_printf(file, sizeof(file), "%s/atlas.tsv", out_dir);
     FILE *index = fopen(file, "wb");
     if(index == NULL) {
         fprintf(stderr, "hdtool: cannot write %s\n", file);
@@ -1047,7 +1047,7 @@ static int cmd_pack(const hd_inventory *inv, const char *pack_dir, const char *o
             char stem[FRAME_KEY_FILE_SIZE];
             frame_key tmp;
             frame_key_set(&tmp, FRAME_SOURCE_BK, files[i], 0, 0, 0); // upper case, without extension
-            snprintf(stem, sizeof(stem), "%s", tmp.file);
+            path_printf(stem, sizeof(stem), "%s", tmp.file);
             ret = pack_file(inv, pack_dir, out_dir, stem, index, &bytes);
         }
     } else {
@@ -1124,10 +1124,10 @@ static int cmd_check_keys(const hd_inventory *inv, const char *resource_dir) {
         if(seen || done_count == 64) {
             continue;
         }
-        snprintf(done[done_count++], FRAME_KEY_FILE_SIZE, "%s", f->key.file);
+        path_printf(done[done_count++], FRAME_KEY_FILE_SIZE, "%s", f->key.file);
         char filename[1024];
-        snprintf(filename, sizeof(filename), "%s/%s.%s", resource_dir, f->key.file,
-                 f->key.source == FRAME_SOURCE_AF ? "AF" : "BK");
+        path_printf(filename, sizeof(filename), "%s/%s.%s", resource_dir, f->key.file,
+                    f->key.source == FRAME_SOURCE_AF ? "AF" : "BK");
         path p;
         path_from_c(&p, filename);
         str name;

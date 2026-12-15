@@ -11,6 +11,7 @@
 #include "utils/path.h"
 #include "utils/str.h"
 #include <ctype.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,17 @@
 #define TABLE_SIZE 256
 #define TABLE_EMPTY -1
 #define TABLE_NO_IMAGE -2
+
+void path_printf(char *out, size_t size, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    const int n = vsnprintf(out, size, fmt, args);
+    va_end(args);
+    if(n < 0 || (size_t)n >= size) {
+        fprintf(stderr, "hdtool: path too long (more than %zu characters): %s...\n", size - 1, out);
+        exit(2);
+    }
+}
 
 static bool scene_has_player_colors(const char *file);
 
@@ -56,7 +68,7 @@ static bool add_animation(hd_inventory *inv, frame_source source, const char *fi
     for(int i = 0; i < sd_animation_get_sprite_count(ani); i++) {
         const sd_sprite *s = sd_animation_get_sprite(ani, i);
         if(s->missing) {
-            int ref = s->index < TABLE_SIZE ? table[s->index] : TABLE_EMPTY;
+            int ref = table[s->index]; // index is a uint8_t: always within the table
             if(ref < 0) {
                 continue; // refers to no image
             }
@@ -116,7 +128,7 @@ static bool add_animation(hd_inventory *inv, frame_source source, const char *fi
 
 static bool add_af(hd_inventory *inv, const char *resource_dir, const char *name, const vga_palette *palette) {
     char filename[1024];
-    snprintf(filename, sizeof(filename), "%s/%s", resource_dir, name);
+    path_printf(filename, sizeof(filename), "%s/%s", resource_dir, name);
     path p;
     path_from_c(&p, filename);
     sd_af_file af;
@@ -264,7 +276,7 @@ bool hd_inventory_load(hd_inventory *inv, const char *resource_dir) {
         str fn;
         path_filename(pp, &fn);
         if(str_size(&fn) < 63 && str_size(&fn) > 3) {
-            snprintf(names[name_count], 64, "%s", str_c(&fn));
+            path_printf(names[name_count], 64, "%s", str_c(&fn));
             for(char *c = names[name_count]; *c; c++) {
                 *c = (char)toupper((unsigned char)*c);
             }
@@ -283,13 +295,13 @@ bool hd_inventory_load(hd_inventory *inv, const char *resource_dir) {
     bool ok = true;
     char filename[1024];
     for(int i = 0; i < name_count && ok; i++) {
-        snprintf(filename, sizeof(filename), "%s/%s", resource_dir, names[i]);
+        path_printf(filename, sizeof(filename), "%s/%s", resource_dir, names[i]);
         ok = add_bk(inv, filename, names[i], strcmp(names[i], "ARENA0.BK") == 0 ? &arena_palette : NULL);
     }
     const vga_palette *har_palette = keep_palette(inv, &arena_palette);
     for(int fighter = 0; fighter <= 10 && ok; fighter++) {
         char name[32];
-        snprintf(name, sizeof(name), "FIGHTR%d.AF", fighter);
+        path_printf(name, sizeof(name), "FIGHTR%d.AF", fighter);
         ok = add_af(inv, resource_dir, name, har_palette);
     }
     omf_free(names);

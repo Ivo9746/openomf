@@ -16,14 +16,30 @@
 #include "formats/error.h"
 #include "formats/sprite.h"
 #include "formats/vga_image.h"
+#include "utils/compat.h"
 #include "utils/path.h"
 #include "utils/png_writer.h"
 #include "zip.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define BORDER_INDEX 255
+
+// snprintf() for file names and paths: exits with an error instead of going on with a cut-off name.
+static void path_printf(char *out, size_t size, const char *fmt, ...) ATTR_FORMAT_PRINTF(3, 4);
+
+static void path_printf(char *out, size_t size, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    const int n = vsnprintf(out, size, fmt, args);
+    va_end(args);
+    if(n < 0 || (size_t)n >= size) {
+        fprintf(stderr, "hdplaceholder: path too long (more than %zu characters): %s...\n", size - 1, out);
+        exit(2);
+    }
+}
 
 typedef struct pack_writer {
     struct zip_t *zip;
@@ -78,7 +94,7 @@ static bool write_frame(pack_writer *pw, const char *entry_name, const sd_sprite
 static bool write_animation(pack_writer *pw, const char *prefix, int anim_id, const sd_animation *ani) {
     char entry_name[256];
     for(int frame = 0; frame < sd_animation_get_sprite_count(ani); frame++) {
-        snprintf(entry_name, sizeof(entry_name), "%s/%d/%d.png", prefix, anim_id, frame);
+        path_printf(entry_name, sizeof(entry_name), "%s/%d/%d.png", prefix, anim_id, frame);
         if(!write_frame(pw, entry_name, sd_animation_get_sprite((sd_animation *)ani, frame))) {
             return false;
         }
@@ -89,8 +105,8 @@ static bool write_animation(pack_writer *pw, const char *prefix, int anim_id, co
 static bool write_fighter(pack_writer *pw, const char *resource_dir, int fighter) {
     char filename[1024];
     char prefix[64];
-    snprintf(filename, sizeof(filename), "%s/FIGHTR%d.AF", resource_dir, fighter);
-    snprintf(prefix, sizeof(prefix), "fighters/fightr%d", fighter);
+    path_printf(filename, sizeof(filename), "%s/FIGHTR%d.AF", resource_dir, fighter);
+    path_printf(prefix, sizeof(prefix), "fighters/fightr%d", fighter);
     path p;
     path_from_c(&p, filename);
     sd_af_file af;
@@ -113,7 +129,7 @@ static bool write_fighter(pack_writer *pw, const char *resource_dir, int fighter
 
 static bool write_arena(pack_writer *pw, const sd_bk_file *bk, int arena) {
     char prefix[64];
-    snprintf(prefix, sizeof(prefix), "scenes/arena%d", arena);
+    path_printf(prefix, sizeof(prefix), "scenes/arena%d", arena);
     for(int i = 0; i < MAX_BK_ANIMS; i++) {
         sd_bk_anim *anim = sd_bk_get_anim(bk, i);
         if(anim != NULL && anim->animation != NULL && !write_animation(pw, prefix, i, anim->animation)) {
@@ -137,7 +153,7 @@ int main(int argc, char *argv[]) {
     }
 
     char tmp_png[1100];
-    snprintf(tmp_png, sizeof(tmp_png), "%s.tmp.png", zip_name);
+    path_printf(tmp_png, sizeof(tmp_png), "%s.tmp.png", zip_name);
     struct zip_t *zip = zip_open(zip_name, ZIP_DEFAULT_COMPRESSION_LEVEL, 'w');
     if(zip == NULL) {
         fprintf(stderr, "hdplaceholder: cannot create %s\n", zip_name);
@@ -154,7 +170,7 @@ int main(int argc, char *argv[]) {
     bool ok = true;
     for(int arena = 0; arena < 5 && ok; arena++) {
         char filename[1024];
-        snprintf(filename, sizeof(filename), "%s/ARENA%d.BK", resource_dir, arena);
+        path_printf(filename, sizeof(filename), "%s/ARENA%d.BK", resource_dir, arena);
         path p;
         path_from_c(&p, filename);
         sd_bk_file bk;
