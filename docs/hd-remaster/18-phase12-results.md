@@ -13,7 +13,7 @@ OpenOMF of the same version.
 
 | Requirement | Result |
 |---|---|
-| Silent install | `test-install.ps1` installs with `/VERYSILENT /CURRENTUSER /NOICONS` into a test folder. Runs in the release workflow (`hd-release.yml`), which installs Inno Setup itself. Not yet run: Inno Setup is not installed on the development machine, so the installer is first built and tested by the workflow. |
+| Silent install | `test-install.ps1` installs with `/VERYSILENT /CURRENTUSER /NOICONS` into a test folder. Runs in the release workflow (`hd-release.yml`), which installs Inno Setup itself. Inno Setup is not installed on the development machine: the installer was first built and tested by the workflow. Run 49806714605 (build `dev`, at `c979889e`): suite, packaging and the install test of installer and ZIP (with the mods) all pass. |
 | The installed copy plays a REC: trace and screenshot equal the goldens | The installed `openomf.exe` plays `AIR-HIT.REC` and finds its data itself (no `OPENOMF_RESOURCE_PATH`): state trace and presentation events equal the goldens. With Mesa it then takes screenshots with the installed OpenGL3-HD renderer and its shaders, Original+ (4 images) and with the HD effects (4 images), against the same golden images as `shot-plus.AIR-HIT` and `shot-fx.AIR-HIT`. |
 | Nothing written into the installation folder | Size and time of every file in the installation folder are compared before and after playing: no difference. Settings, logs and saves go to `%APPDATA%\OpenOMF` (in the test: folders under the work folder). |
 | Uninstall removes the program and keeps user data | `unins000.exe /VERYSILENT`; afterwards no file is left in the installation folder. The uninstaller never deletes `%APPDATA%\OpenOMF`: Inno Setup removes only what it installed, and the game writes only there. |
@@ -82,3 +82,10 @@ on GitHub. Tags `hd.*` do not start with a digit, so `version.cmake` does not ta
 - No code signing (needs a certificate).
 - The player's GPU is not checked beyond "does OpenGL3-HD start": a slow GPU gets the HD renderer and can switch to
   OpenGL3 in VIDEO OPTIONS.
+
+## Linux screenshots
+
+The same push ran the regression workflow with `93d8145e` (`-ffp-contract=off` for GCC and Clang, so the compiler no
+longer fuses multiply and add into one instruction, as MSVC does not either). The four Linux Release screenshot
+tests that differed by 2–6 pixels (`shot-wide.PYROS_DESTRUCT`, `shot-interp.PYROS_DESTRUCT`, `shot-fx.AIR-HIT`,
+`shot-fx.PYROS_DESTRUCT`) now pass: run 49806714301 is green on Windows and Linux, Debug and Release.
