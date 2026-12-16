@@ -23,7 +23,7 @@ these two switches off. This includes the HD tour, whose placeholder pack now ha
 | Unit tests | `testing/test_hd_pack.c`, 4 new tests: parsing `parallax.tsv`, malformed lines rejected (with no parallax at all, and the sprites still found), the shift above, and configuration. `testing/test_arena_fx.c`, 5 new tests: ambience is a function of scene and time only (the same frame twice is the same picture, whatever came between); no ambience outside arenas or when OFF, and LOW draws fewer particles than HIGH; particles stay sane and near the screen; object bounds as `classic_render_object()`, also mirrored; hazards glow and light up in the middle of their sprite, and other objects do not. `openomf_test_main`: 353 of 353. |
 | Benchmark: 4K with everything on | RTX 3060 Ti, 2880×2160 HD layer, everything of Phase 8 plus parallax and ambience HIGH: **140.9 FPS, 99th percentile 7.55 ms**. In widescreen (3837×2160): 140.7 FPS, 7.38 ms. That is the same as with everything off. See [Benchmark](#benchmark). |
 | Full suite Debug and Release | `ctest -E soak`: 293 of 293 in Release and in Debug. That is the 284 of Phase 8, plus the 3 `hazard` tests and the 6 `shot-arena` tests. The arena run of the tour is inside `tour.scenes`. |
-| CI on Windows and Linux | See the CI line below, after the push. |
+| CI on Windows and Linux | Commit `c8ceaa9d`: HD regression run 49898930402 passed on Windows and on Linux. HD release run 49898930373 built the installer and ZIP and passed the install test. |
 
 ## What changed
 
