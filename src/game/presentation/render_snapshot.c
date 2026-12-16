@@ -43,6 +43,7 @@ bool snap_object_from_object(snap_object *dst, const object *src) {
     dst->casts_shadow = src->cast_shadow;
     dst->anchor = src->hud_anchor;
     dst->debris = (src->layers & LAYER_SCRAP) != 0 && src->group != GROUP_HAR;
+    dst->hazard = (src->layers & LAYER_HAZARD) != 0 && src->group != GROUP_HAR;
     return true;
 }
 

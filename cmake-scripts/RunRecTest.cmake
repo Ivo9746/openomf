@@ -7,6 +7,9 @@
 # With -DROLLBACK=<ticks>, every <ticks> ticks of a fight the game goes back as many ticks and runs them again out of
 # sight (--rollback-test). The run must still match the same goldens, every run-again state must equal the one it
 # replaces, and the effects trace must show each presentation event exactly once: none missing, none twice.
+# With -DHAZARD_CHECK=<least hazard hits>, every hazard hit must happen where a hazard is drawn in that tick or the
+# one before (--hazard-check), so that the glow of hazards (docs/hd-remaster/20-phase9-results.md) is where and when
+# they hit; the REC must show hazards, and hit with them at least that often.
 # With an empty RESOURCE_DIR the game finds its resources itself, next to its executable: the test of an installed copy
 # (packaging/windows/test-install.ps1).
 
@@ -32,6 +35,10 @@ set(_extra_args "")
 if(DEFINED ROLLBACK)
     set(_log_level INFO) # for the rollback summary
     set(_extra_args "--rollback-test=${ROLLBACK}" --effects-trace "${WORK_DIR}/effects.trace")
+endif()
+if(DEFINED HAZARD_CHECK)
+    set(_log_level INFO) # for the hazard check summary
+    list(APPEND _extra_args --hazard-check)
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/NoControllers.cmake")
 if(RESOURCE_DIR STREQUAL "")
@@ -108,7 +115,27 @@ if(DEFINED ROLLBACK)
     endif()
 endif()
 
-if("$ENV{OMF_UPDATE_GOLDENS}" STREQUAL "1" AND NOT DEFINED MOD_PACK AND NOT DEFINED ROLLBACK)
+if(DEFINED HAZARD_CHECK)
+    file(STRINGS "${WORK_DIR}/state/openomf.log" _summary REGEX "Hazard check: [0-9]")
+    if(NOT _summary MATCHES "Hazard check: ([0-9]+) hazard hits, ([0-9]+) where a hazard is drawn, ([0-9]+) elsewhere, hazards drawn in ([0-9]+) ticks")
+        message(FATAL_ERROR "No hazard check summary in ${WORK_DIR}/state/openomf.log")
+    endif()
+    set(_hazard_hits ${CMAKE_MATCH_1})
+    set(_hazard_elsewhere ${CMAKE_MATCH_3})
+    set(_hazard_ticks ${CMAKE_MATCH_4})
+    if(NOT _hazard_elsewhere EQUAL 0)
+        file(STRINGS "${WORK_DIR}/state/openomf.log" _errors REGEX "Hazard check: hazard hit")
+        list(JOIN _errors "\n" _errors)
+        message(FATAL_ERROR "Hazard hits where no hazard is drawn:\n${_errors}")
+    endif()
+    if(_hazard_ticks EQUAL 0 OR _hazard_hits LESS HAZARD_CHECK)
+        message(FATAL_ERROR "${REC}: ${_hazard_hits} hazard hits (at least ${HAZARD_CHECK} expected) and hazards "
+                            "drawn in ${_hazard_ticks} ticks")
+    endif()
+    message(STATUS "Hazards drawn in ${_hazard_ticks} ticks; all ${_hazard_hits} hazard hits where a hazard is drawn")
+endif()
+
+if("$ENV{OMF_UPDATE_GOLDENS}" STREQUAL "1" AND NOT DEFINED MOD_PACK AND NOT DEFINED ROLLBACK AND NOT DEFINED HAZARD_CHECK)
     get_filename_component(_presentation_dir "${PRESENTATION_GOLDEN}" DIRECTORY)
     file(MAKE_DIRECTORY "${_presentation_dir}")
     file(WRITE "${PRESENTATION_GOLDEN}" "${_actual_events}")

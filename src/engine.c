@@ -8,6 +8,7 @@
 #include "game/game_player.h"
 #include "game/game_state.h"
 #include "game/gui/osd/osd.h"
+#include "game/presentation/arena_fx.h"
 #include "game/presentation/effects.h"
 #include "game/presentation/interpolation.h"
 #include "game/presentation/lighting.h"
@@ -23,8 +24,8 @@
 #include "platform/time.h"
 #include "resources/languages.h"
 #include "resources/modmanager.h"
-#include "resources/resource_paths.h"
 #include "resources/resource_files.h"
+#include "resources/resource_paths.h"
 #include "resources/sounds_loader.h"
 #include "utils/allocator.h"
 #include "utils/c_array_util.h"
@@ -123,6 +124,8 @@ int engine_init(const engine_init_flags *init_flags) {
     hd_pack_configure_lighting((init_flags->lighting >= 0 ? init_flags->lighting : setting->video.lighting) != 0);
     hd_pack_configure_shadows((hd_shadows)(init_flags->shadows >= 0 ? init_flags->shadows : setting->video.shadows));
     hd_pack_configure_bloom((hd_bloom)(init_flags->bloom >= 0 ? init_flags->bloom : setting->video.bloom));
+    hd_pack_configure_parallax((init_flags->parallax >= 0 ? init_flags->parallax : setting->video.parallax) != 0);
+    hd_pack_configure_ambient((hd_ambient)(init_flags->ambient >= 0 ? init_flags->ambient : setting->video.ambient));
 
     // Initialize everything.
     video_scan_renderers();
@@ -214,6 +217,52 @@ static void engine_check_and_replace_game_state(game_state **_gs) {
     }
 }
 
+// Regression test (--hazard-check): every hazard hit must happen where a hazard is drawn, in the tick of the hit or
+// the tick before it (a hazard can be gone after hitting). The glow, sparks and light of hazards are drawn from those
+// same objects (arena_fx.h), so this checks that hazard visuals line up with the hits.
+#define HAZARD_CHECK_MARGIN 16.0f // units around a hazard's sprite
+static bool hazard_check_on = false;
+static uint32_t hazard_check_cursor;
+static arena_fx_rect hazard_check_rects[2][ARENA_FX_MAX_HAZARDS];
+static int hazard_check_count[2];
+static int hazard_check_current;
+static uint64_t hazard_check_hits;
+static uint64_t hazard_check_seen;
+static uint64_t hazard_check_ticks; // ticks with a hazard drawn
+
+static bool hazard_check_near(int which, vec2i pos) {
+    for(int i = 0; i < hazard_check_count[which]; i++) {
+        const arena_fx_rect *r = &hazard_check_rects[which][i];
+        if((float)pos.x >= r->x - HAZARD_CHECK_MARGIN && (float)pos.x <= r->x + r->w + HAZARD_CHECK_MARGIN &&
+           (float)pos.y >= r->y - HAZARD_CHECK_MARGIN && (float)pos.y <= r->y + r->h + HAZARD_CHECK_MARGIN) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void engine_hazard_check_tick(const render_snapshot *current) {
+    hazard_check_current = !hazard_check_current;
+    hazard_check_count[hazard_check_current] =
+        arena_fx_hazards(current, hazard_check_rects[hazard_check_current], ARENA_FX_MAX_HAZARDS);
+    if(hazard_check_count[hazard_check_current] > 0) {
+        hazard_check_ticks++;
+    }
+    presentation_event ev;
+    while(presentation_events_read(&hazard_check_cursor, &ev)) {
+        if(ev.type != PRESENTATION_EVENT_HIT_HAZARD || ev.replayed) {
+            continue;
+        }
+        hazard_check_hits++;
+        if(hazard_check_near(hazard_check_current, ev.pos) || hazard_check_near(!hazard_check_current, ev.pos)) {
+            hazard_check_seen++;
+        } else {
+            log_info("Hazard check: hazard hit in tick %u at (%d, %d), where no hazard is drawn", ev.tick, ev.pos.x,
+                     ev.pos.y);
+        }
+    }
+}
+
 // Copy what the finished dynamic tick left to draw
 static void engine_snapshot_tick(game_state *gs) {
     const size_t allocations = omf_allocation_count();
@@ -222,6 +271,9 @@ static void engine_snapshot_tick(game_state *gs) {
     presentation_trace_tick(gs, render_snapshot_buffer_current(&snapshots));
     const render_snapshot *current = render_snapshot_buffer_current(&snapshots);
     effects_update(current->tick, current->scene_id, state_trace_covers_tick(gs));
+    if(hazard_check_on) {
+        engine_hazard_check_tick(current);
+    }
 }
 
 // Copy of the snapshot without the classic sparks, oil and scrap, when particles replace them.
@@ -265,24 +317,34 @@ static float engine_display_time(float alpha) {
     return time;
 }
 
-static void engine_render_particles(float alpha) {
-    if(!video_hd_presentation() || !video_has_particles() || hd_pack_configured_particles() == HD_PARTICLES_OFF) {
+// Particles of effects (PARTICLES) and of the arena's ambience and hazards (AMBIENT), from the snapshot drawn.
+static void engine_render_particles(const render_snapshot *snapshot, float alpha) {
+    const bool effects = hd_pack_configured_particles() != HD_PARTICLES_OFF;
+    const hd_ambient ambient = hd_pack_configured_ambient();
+    if(!video_hd_presentation() || !video_has_particles() || (!effects && ambient == HD_AMBIENT_OFF)) {
         return;
     }
-    const int count = effects_build(engine_display_time(alpha), particles, EFFECTS_MAX_PARTICLES);
+    const float time = engine_display_time(alpha);
+    int count = effects ? effects_build(time, particles, EFFECTS_MAX_PARTICLES) : 0;
+    count += arena_fx_build(snapshot, time, (int)ambient, particles + count, EFFECTS_MAX_PARTICLES - count);
     video_draw_particles(particles, count);
 }
 
 // OpenGL3-HD lighting and bloom. Not set when both are off: the renderer then draws as before Phase 8.
-static void engine_render_lighting(float alpha) {
+static void engine_render_lighting(const render_snapshot *snapshot, float alpha) {
     const bool lit = hd_pack_configured_lighting();
     const hd_bloom bloom = hd_pack_configured_bloom();
     if(!video_hd_presentation() || !video_has_lighting() || (!lit && bloom == HD_BLOOM_OFF)) {
         return;
     }
-    const render_snapshot *current = render_snapshot_buffer_current(&snapshots);
-    if(lighting_build(current->scene_id, engine_display_time(alpha), lit, lighting_bloom_strength((int)bloom),
-                      &frame_lighting)) {
+    const float time = engine_display_time(alpha);
+    if(lighting_build(snapshot->scene_id, time, lit, lighting_bloom_strength((int)bloom), &frame_lighting)) {
+        if(lit) {
+            // Glowing hazards light up their surroundings too, after the lights of effects
+            frame_lighting.light_count += arena_fx_lights(snapshot, time, (int)hd_pack_configured_ambient(),
+                                                          frame_lighting.lights + frame_lighting.light_count,
+                                                          VIDEO_MAX_LIGHTS - frame_lighting.light_count);
+        }
         video_set_lighting(&frame_lighting);
     }
 }
@@ -310,8 +372,8 @@ static bool engine_render_game(game_state *gs, float alpha) {
     engine_render_effects_prepare(snapshot, alpha);
     video_render_prepare(game_state_get_framebuffer_options(gs));
     game_state_render_snapshot(gs, snapshot);
-    engine_render_particles(alpha);
-    engine_render_lighting(alpha);
+    engine_render_particles(snapshot, alpha);
+    engine_render_lighting(snapshot, alpha);
     return interpolated;
 }
 
@@ -814,6 +876,8 @@ void engine_run(const engine_init_flags *init_flags) {
     uint64_t mouse_visible_ticks = 1000;
 
     log_info(" --- BEGIN GAME LOG ---");
+    hazard_check_on = init_flags->hazard_check;
+    hazard_check_cursor = presentation_events_cursor();
 
     // Game start timeout.
     // Wait a moment so that people are mentally prepared
@@ -1089,6 +1153,12 @@ void engine_run(const engine_init_flags *init_flags) {
         log_info("Rollback test: %llu rollbacks, %llu ticks run again, %llu mismatches",
                  (unsigned long long)rollback_count, (unsigned long long)rollback_ticks,
                  (unsigned long long)rollback_mismatches);
+    }
+    if(hazard_check_on) {
+        log_info("Hazard check: %llu hazard hits, %llu where a hazard is drawn, %llu elsewhere, hazards drawn in %llu "
+                 "ticks",
+                 (unsigned long long)hazard_check_hits, (unsigned long long)hazard_check_seen,
+                 (unsigned long long)(hazard_check_hits - hazard_check_seen), (unsigned long long)hazard_check_ticks);
     }
     const effects_stats *fx = effects_get_stats();
     if(fx->bursts > 0) {

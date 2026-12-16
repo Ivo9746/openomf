@@ -22,6 +22,10 @@
  * light brighter than white, and hd_final.frag adds it and rolls off what is brighter than the screen can show.
  * Soft shadows are drawn into the HD layer in the game's order, like a sprite.
  *
+ * Parallax (docs/hd-remaster/20-phase9-results.md): a background with layers in the pack is drawn as those layers,
+ * each moved against the screen shake by how far away it is, so that far layers shake less than the playfield. The
+ * classic image still gets the original background (for the palette state under it).
+ *
  * The simulation is never touched: HD art is looked up by the fingerprint of the original image being drawn.
  *
  * Widescreen (arenas only, FBUFOPT_WIDE): the view is 320 + 2E units wide, E units beside the playfield on each
@@ -54,6 +58,7 @@
 #include "video/vga_state.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
@@ -81,6 +86,10 @@
 #define INSTANCE_SOFT_SHADOW 16
 #define INSTANCE_NORMAL 32
 #define INSTANCE_EMISSIVE 64
+#define INSTANCE_BACKDROP                                                                                              \
+    128                    // a parallax layer: its quad is BACKDROP_MARGIN units larger than its art on every side,
+                           // the margin in units in params.w >> 16
+#define BACKDROP_MARGIN 24 // units: shakes up to this far show no edge of a far layer
 #define NATIVE_W 320
 #define NATIVE_H 200
 
@@ -214,6 +223,10 @@ typedef struct gl3_hd_context {
     video_anchor anchor;     // of the next draws
     float anchor_amount;     // how far left and right anchored draws move to their edge (0..1)
     bool drawing_background; // draw_background() is drawing: not clipped
+    bool classic_only;       // draw_surface() draws into the classic image only (the HD layer gets parallax layers)
+    unsigned int background_guid; // surface whose fingerprint is in background_fingerprint
+    uint64_t background_fingerprint;
+    bool background_original;
     draw_segment segments[MAX_SEGMENTS];
     int segment_count;
     int draw_count;         // draws in the object array this frame
@@ -407,6 +420,20 @@ static void open_pack(gl3_hd_context *ctx) {
     }
 }
 
+// Fingerprint of an original image (as sprite_original_fingerprint()); false for images that are not original:
+// those only use palette indexes below 256.
+static bool original_fingerprint(const surface *sur, uint64_t *out) {
+    uint64_t fingerprint = frame_fingerprint_begin(sur->w, sur->h, sur->transparent);
+    for(int i = 0; i < sur->w * sur->h; i++) {
+        if(((unsigned)sur->data[i] >> 8) != 0) {
+            return false;
+        }
+        fingerprint = frame_fingerprint_add(fingerprint, (uint8_t)sur->data[i]);
+    }
+    *out = fingerprint;
+    return true;
+}
+
 // The pack entry for the image being drawn, by the fingerprint of its pixels; NULL when there is no HD art.
 static const hd_pack_entry *find_hd_art(gl3_hd_context *ctx, const surface *sur) {
     if(ctx->pack == NULL || sur->data == NULL) {
@@ -421,15 +448,9 @@ static const hd_pack_entry *find_hd_art(gl3_hd_context *ctx, const surface *sur)
     if(hashmap_size(&ctx->hd_by_guid) >= GUID_CACHE_LIMIT) {
         hashmap_clear(&ctx->hd_by_guid);
     }
-    // As sprite_original_fingerprint(): original images only use palette indexes below 256.
     const hd_pack_entry *entry = NULL;
-    uint64_t fingerprint = frame_fingerprint_begin(sur->w, sur->h, sur->transparent);
-    bool original = true;
-    for(int i = 0; i < sur->w * sur->h && original; i++) {
-        original = ((unsigned)sur->data[i] >> 8) == 0;
-        fingerprint = frame_fingerprint_add(fingerprint, (uint8_t)sur->data[i]);
-    }
-    if(original) {
+    uint64_t fingerprint = 0;
+    if(original_fingerprint(sur, &fingerprint)) {
         entry = hd_pack_find(ctx->pack, fingerprint);
     }
     hashmap_put_int(&ctx->hd_by_guid, sur->guid, (void *)&entry, sizeof(entry));
@@ -640,6 +661,7 @@ static bool setup_context(void *userdata, int window_w, int window_h, bool fulls
     ctx->aspect = aspect;
     ctx->scaling_mode = scaling_mode;
     ctx->target_move_x = 0;
+    ctx->background_guid = UINT_MAX; // no background fingerprint yet
     ctx->target_move_y = 0;
     ctx->current_blend_mode = MODE_SET;
     ctx->next_frame = 0;
@@ -855,7 +877,8 @@ static void draw_surface(void *userdata, const surface *src_surface, irect *wher
                      remap_offset, remap_rounds, palette_offset, palette_limit, opacity, options);
 
     // Framebuffer effects change what is under them: they reach the HD layer through hd_post.frag.
-    if(remap_rounds > 0 || (options & (SPRITE_SHADOW | SPRITE_INDEX_ADD | SPRITE_TRANSLUCENT)) != 0) {
+    if(ctx->classic_only || remap_rounds > 0 ||
+       (options & (SPRITE_SHADOW | SPRITE_INDEX_ADD | SPRITE_TRANSLUCENT)) != 0) {
         return;
     }
     if(ctx->instance_count >= MAX_INSTANCES || ctx->run_count >= MAX_RUNS || dst->w <= 0 || dst->h <= 0) {
@@ -908,10 +931,71 @@ static void draw_surface(void *userdata, const surface *src_surface, irect *wher
     ctx->instance_count++;
 }
 
+// One parallax layer into the HD layer: moved against the screen shake by how far away it is, so that on screen it
+// shakes by depth times the shake. The quad reaches BACKDROP_MARGIN units past the background on every side; the
+// shader mirrors the art into that margin, as the widescreen view mirrors the background beside the playfield.
+static void add_backdrop(gl3_hd_context *ctx, const surface *background, const hd_pack_parallax_layer *layer, float x,
+                         unsigned int flip_mode) {
+    uint16_t tx, ty, tw, th;
+    if(ctx->instance_count >= MAX_INSTANCES || ctx->run_count >= MAX_RUNS ||
+       !atlas_get(ctx->atlas, background, &tx, &ty, &tw, &th) || !use_texture(ctx, layer->art.file)) {
+        return;
+    }
+    hd_instance *in = &ctx->instances[ctx->instance_count];
+    in->dst[0] = x - BACKDROP_MARGIN + hd_parallax_shift(layer->depth, ctx->target_move_x);
+    in->dst[1] = -BACKDROP_MARGIN + hd_parallax_shift(layer->depth, ctx->target_move_y);
+    in->dst[2] = (GLfloat)background->render_w + 2 * BACKDROP_MARGIN;
+    in->dst[3] = (GLfloat)background->render_h + 2 * BACKDROP_MARGIN;
+    in->hd[0] = layer->art.x;
+    in->hd[1] = layer->art.y;
+    in->hd[2] = layer->art.w;
+    in->hd[3] = layer->art.h;
+    in->src[0] = tx;
+    in->src[1] = ty;
+    in->src[2] = tw;
+    in->src[3] = th;
+    in->params[0] = layer->art.layer;
+    in->params[1] = (GLint)(flip_mode & (FLIP_HORIZONTAL | FLIP_VERTICAL)) | INSTANCE_BACKDROP |
+                    (ctx->textures[layer->art.file].normal != 0 ? INSTANCE_NORMAL : 0) |
+                    (ctx->textures[layer->art.file].emissive != 0 ? INSTANCE_EMISSIVE : 0);
+    in->params[2] = background->transparent;
+    in->params[3] = BACKDROP_MARGIN << 16;
+    in->pal[0] = 0;
+    in->pal[1] = 255;
+    in->pal[2] = 0;
+    in->pal[3] = 255;
+    add_instance_to_runs(ctx, layer->art.file, false);
+    ctx->instance_count++;
+}
+
+// The parallax layers of a background, if the pack has them and parallax is on.
+static int find_parallax(gl3_hd_context *ctx, const surface *background, const hd_pack_parallax_layer **layers) {
+    if(ctx->pack == NULL || !hd_pack_configured_parallax() || hd_pack_parallax_count(ctx->pack) == 0 ||
+       background->data == NULL) {
+        return 0;
+    }
+    if(ctx->background_guid != background->guid) {
+        ctx->background_guid = background->guid;
+        ctx->background_original = original_fingerprint(background, &ctx->background_fingerprint);
+    }
+    return ctx->background_original ? hd_pack_find_parallax(ctx->pack, ctx->background_fingerprint, layers) : 0;
+}
+
 // The scene background; in a widescreen view also mirrored into the areas beside the playfield.
 static void draw_background(void *userdata, const surface *background) {
     gl3_hd_context *ctx = userdata;
     irect r = irect_create(0, 0, background->render_w, background->render_h);
+    const hd_pack_parallax_layer *layers = NULL;
+    const int layer_count = find_parallax(ctx, background, &layers);
+    for(int i = 0; i < layer_count; i++) {
+        // The mirrored copies first: the margins of the middle one mirror its art too, and go over them seamlessly
+        if(ctx->view_e > 0) {
+            add_backdrop(ctx, background, &layers[i], (float)-background->render_w, FLIP_HORIZONTAL);
+            add_backdrop(ctx, background, &layers[i], (float)background->render_w, FLIP_HORIZONTAL);
+        }
+        add_backdrop(ctx, background, &layers[i], 0.0f, 0);
+    }
+    ctx->classic_only = layer_count > 0;
     ctx->drawing_background = true;
     draw_surface(ctx, background, &r, 0, 0, 0, 255, 255, 0, 0);
     if(ctx->view_e > 0) {
@@ -921,6 +1005,7 @@ static void draw_background(void *userdata, const surface *background) {
         draw_surface(ctx, background, &r, 0, 0, 0, 255, 255, FLIP_HORIZONTAL, 0);
     }
     ctx->drawing_background = false;
+    ctx->classic_only = false;
 }
 
 static uint64_t last_present(void *userdata) {

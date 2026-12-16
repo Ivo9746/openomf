@@ -59,6 +59,7 @@ typedef struct snap_object {
     bool casts_shadow;
     uint8_t anchor; ///< video_anchor: playfield, or HUD at an edge of a widescreen view
     bool debris;    ///< Classic sparks, oil and scrap (LAYER_SCRAP), which HD particles can replace
+    bool hazard;    ///< An arena hazard (LAYER_HAZARD): fireball, electric arc, bomb... which glows in HD
 } snap_object;
 
 typedef struct snap_hud_player {

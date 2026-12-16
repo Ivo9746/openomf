@@ -78,9 +78,10 @@ if(USE_LIBPNG AND USE_CONFUSE)
     set_tests_properties("hdtool.validate" PROPERTIES FIXTURES_REQUIRED hdtool_pack)
 
     # A compiled pack of every game file at 2x for the HD renderer tests (docs/hd-remaster/14-phase4-results.md), with
-    # normal maps from the shape of the art for the lighting tests (docs/hd-remaster/19-phase8-results.md).
+    # normal maps from the shape of the art for the lighting tests (docs/hd-remaster/19-phase8-results.md), and
+    # the arena backgrounds cut into parallax layers (docs/hd-remaster/20-phase9-results.md).
     add_test(NAME "hdtool.placeholder-2x" COMMAND hdtool placeholder "${_omf_resources}" "${_hd_out}/placeholder-2x" 2
-                                                   --normals)
+                                                   --normals --parallax)
     add_test(NAME "hdtool.validate-2x" COMMAND hdtool validate "${_omf_resources}" "${_hd_out}/placeholder-2x"
                                                 "${_hd_out}/placeholder-2x-report.txt")
     add_test(NAME "hdtool.pack-all" COMMAND hdtool pack "${_omf_resources}" "${_hd_out}/placeholder-2x" "${_hd_out}/atlas-2x")
@@ -148,6 +149,28 @@ foreach(_rec ${_rec_files})
         set_tests_properties("rollback.${_rec_name}" PROPERTIES LABELS "rollback" TIMEOUT 300)
     endif()
     math(EXPR _rec_count "${_rec_count} + 1")
+endforeach()
+
+# Hazards (docs/hd-remaster/20-phase9-results.md): in the RECs with arena hazards, every hazard hit happens where a
+# hazard is drawn, in that tick or the one before, so their glow is where and when they hit. Only OWN_GOAL hits with
+# one; in the others they fly by.
+foreach(_entry "OWN_GOAL 1" "POWERPLANT-WALL-SPLAT 0" "THROW_INTERRUPT 0")
+    string(REPLACE " " ";" _parts "${_entry}")
+    list(GET _parts 0 _name)
+    list(GET _parts 1 _least_hits)
+    add_test(NAME "hazard.${_name}"
+        COMMAND ${CMAKE_COMMAND}
+            "-DOPENOMF=$<TARGET_FILE:openomf>"
+            "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+            "-DREC=${CMAKE_SOURCE_DIR}/rectests/${_name}.REC"
+            "-DDESCRIPTION=Hazard visuals of ${_name}"
+            "-DGOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_name}.trace"
+            "-DPRESENTATION_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/presentation/${_name}.events"
+            "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/hazard.${_name}"
+            "-DEXPECT_FAIL=OFF"
+            "-DHAZARD_CHECK=${_least_hits}"
+            -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunRecTest.cmake")
+    set_tests_properties("hazard.${_name}" PROPERTIES LABELS "hazard" TIMEOUT 300)
 endforeach()
 
 # AI-vs-AI determinism soak: seeded demo matches, played twice, compared with each other and a golden.
@@ -379,6 +402,7 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
                 "-DHD_GOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-hd/tour"
                 "-DWIDE_GOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-wide/tour"
                 "-DLIGHT_GOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-light/tour"
+                "-DARENA_GOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-arena/tour"
                 "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
                 -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunSceneTour.cmake")
         set_tests_properties("tour.scenes" PROPERTIES LABELS "shot;hd" TIMEOUT 900 FIXTURES_REQUIRED hd_pack_2x)
@@ -412,6 +436,40 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
             set_tests_properties("shot-light.${_name}" PROPERTIES LABELS "shot;hd;light" TIMEOUT 600
                                                               FIXTURES_REQUIRED hd_pack_2x)
         endforeach()
+
+        # Parallax and arena ambience (docs/hd-remaster/20-phase9-results.md): the lighting tests again with the
+        # backgrounds drawn as the pack's parallax layers and the ambience at HIGH; each must differ from its lighting
+        # images somewhere, and the trace stays the same. Once more in a widescreen view, where the layers are also
+        # mirrored beside the playfield.
+        foreach(_entry ${_light_recs} "POWERPLANT-WALL-SPLAT-wide 127 135 348 352")
+            string(REPLACE " " ";" _parts "${_entry}")
+            list(POP_FRONT _parts _name)
+            set(_rec_name "${_name}")
+            set(_arena_args "--parallax=on$<SEMICOLON>--ambient=high")
+            set(_different "-DDIFFERENT_FROM=${CMAKE_SOURCE_DIR}/rectests/screenshots-light/${_name}")
+            if(_name MATCHES "-wide$")
+                string(REGEX REPLACE "-wide$" "" _rec_name "${_name}")
+                set(_arena_args "${_arena_args}$<SEMICOLON>--widescreen")
+                set(_different "-DDIFFERENT_FROM=")
+            endif()
+            add_test(NAME "shot-arena.${_name}"
+                COMMAND ${CMAKE_COMMAND}
+                    "-DOPENOMF=$<TARGET_FILE:openomf>"
+                    "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                    "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                    "-DREC=${CMAKE_SOURCE_DIR}/rectests/${_rec_name}.REC"
+                    "-DTICKS=${_parts}"
+                    "-DGOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-arena/${_name}"
+                    "-DTRACE_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_rec_name}.trace"
+                    "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-arena.${_name}"
+                    "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                    "-DRENDERER=OpenGL3-HD"
+                    "${_different}"
+                    "-DGAME_ARGS=--hd-pack=${CMAKE_BINARY_DIR}/hd-$<CONFIG>/atlas-2x$<SEMICOLON>--screenshot-alpha=0.5$<SEMICOLON>--particles=on$<SEMICOLON>--shake=smooth$<SEMICOLON>--lighting=on$<SEMICOLON>--shadows=soft$<SEMICOLON>--bloom=low$<SEMICOLON>${_arena_args}"
+                    -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
+            set_tests_properties("shot-arena.${_name}" PROPERTIES LABELS "shot;hd;arena" TIMEOUT 600
+                                                              FIXTURES_REQUIRED hd_pack_2x)
+        endforeach()
     endif()
 
     # Each switch of lighting, shadows and bloom on its own changes the picture: Original+ with the HD effects of
@@ -439,5 +497,5 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
     if(TARGET hdtool)
     endif()
     list(LENGTH _shot_recs _shot_count)
-    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+, widescreen and interpolation tests), 5 HD effects tests and 8 lighting tests are enabled")
+    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+, widescreen and interpolation tests), 5 HD effects tests, 8 lighting tests and 6 parallax and ambience tests are enabled")
 endif()

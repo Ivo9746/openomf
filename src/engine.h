@@ -48,6 +48,9 @@ typedef struct engine_init_flags {
     int lighting;           // --lighting: 0 off, 1 on over the setting, -1 = setting
     int shadows;            // --shadows: hd_shadows over the setting, -1 = setting
     int bloom;              // --bloom: hd_bloom over the setting, -1 = setting
+    int parallax;           // --parallax: 0 off, 1 on over the setting, -1 = setting
+    int ambient;            // --ambient: hd_ambient over the setting, -1 = setting
+    bool hazard_check;      // --hazard-check: check that hazard hits happen where a hazard is drawn (tests)
     path effects_trace;     // --effects-trace: log of the effects started and cancelled (tests)
     int rollback_test;      // --rollback-test: every this many ticks, go back as many and run them again (tests)
 } engine_init_flags;

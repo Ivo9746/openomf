@@ -6,6 +6,9 @@
 // Soft shadows (params.y & 16) are a dark round shape on the floor, drawn in the game's order: HARs drawn after
 // them cover them. Their strength is in hd.x.
 //
+// Parallax layers (params.y & 128) are HD art whose quad is params.w >> 16 units larger on every side than the
+// background: the art is mirrored into that margin, so that a layer moved against the screen shake shows no edge.
+//
 // Material pass (pass_mode 1, with lighting): the same sprites again, into the material layer that hd_scene.frag
 // lights the picture with: R, G = surface normal (0.5 = flat), B = emissive, A = lit (0 for the HUD).
 
@@ -92,8 +95,20 @@ void draw_original() {
     factor = vec4(0.0);
 }
 
+// Where in the art (0..1) this fragment is, before flipping.
+vec2 art_uv() {
+    if((params.y & 128) == 0) {
+        return local;
+    }
+    float margin = float(params.w >> 16);
+    vec2 uv = (local * dst.zw - margin) / (dst.zw - 2.0 * margin);
+    uv = mix(uv, -uv, lessThan(uv, vec2(0.0)));
+    uv = mix(uv, 2.0 - uv, greaterThan(uv, vec2(1.0)));
+    return clamp(uv, 0.0, 1.0);
+}
+
 vec3 hd_coord() {
-    vec2 uv = local;
+    vec2 uv = art_uv();
     if((params.y & 1) != 0) {
         uv.x = 1.0 - uv.x;
     }
@@ -146,7 +161,7 @@ void draw_soft_shadow() {
 }
 
 void draw_hd() {
-    vec2 uv = local;
+    vec2 uv = art_uv();
     if((params.y & 1) != 0) {
         uv.x = 1.0 - uv.x;
     }

@@ -260,6 +260,7 @@ static bool group_images(hd_inventory *inv) {
 
 bool hd_inventory_load(hd_inventory *inv, const char *resource_dir) {
     memset(inv, 0, sizeof(*inv));
+    snprintf(inv->resource_dir, sizeof(inv->resource_dir), "%s", resource_dir);
 
     // Scene files, sorted by name so the order does not depend on the file system
     path dir;

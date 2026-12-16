@@ -27,6 +27,12 @@ typedef struct hd_pack {
     bool has_mask[HD_PACK_MAX_FILES];
     int file_count;
     hashmap by_fingerprint; ///< fingerprint (8 bytes) -> entry index (int); the first entry wins
+    struct {
+        uint64_t fingerprint;
+        int count;
+        hd_pack_parallax_layer layers[HD_PACK_MAX_PARALLAX_LAYERS];
+    } parallax[HD_PACK_MAX_PARALLAX];
+    int parallax_count;
 } hd_pack;
 
 static char configured_dir[HD_PACK_DIR_SIZE] = "";
@@ -119,6 +125,26 @@ void hd_pack_configure_bloom(hd_bloom bloom) {
 
 hd_bloom hd_pack_configured_bloom(void) {
     return configured_bloom;
+}
+
+static bool configured_parallax = false;
+
+void hd_pack_configure_parallax(bool parallax) {
+    configured_parallax = parallax;
+}
+
+bool hd_pack_configured_parallax(void) {
+    return configured_parallax;
+}
+
+static hd_ambient configured_ambient = HD_AMBIENT_OFF;
+
+void hd_pack_configure_ambient(hd_ambient ambient) {
+    configured_ambient = ambient >= 0 && ambient < HD_AMBIENT_COUNT ? ambient : HD_AMBIENT_OFF;
+}
+
+hd_ambient hd_pack_configured_ambient(void) {
+    return configured_ambient;
 }
 
 // Split off the next tab-separated field of a line. Returns NULL when the line has no more fields.
@@ -299,6 +325,118 @@ hd_pack *hd_pack_parse(const char *dir, const char *tsv) {
     return pack;
 }
 
+static bool parse_parallax_line(hd_pack *pack, char *line) {
+    char *cursor = line;
+    const char *fingerprint = next_field(&cursor);
+    const char *stem = next_field(&cursor);
+    const char *values[6];
+    for(int i = 0; i < 6; i++) {
+        values[i] = next_field(&cursor);
+    }
+    uint64_t fp;
+    if(cursor != NULL || !parse_fingerprint(fingerprint, &fp) || stem == NULL || *stem == 0) {
+        return false;
+    }
+    unsigned long v[6];
+    static const unsigned long max[6] = {4095, 16383, 16383, 16384, 16384, 1000};
+    for(int i = 0; i < 6; i++) {
+        if(!parse_uint(values[i], max[i], &v[i])) {
+            return false;
+        }
+    }
+    // v: layer, x, y, width, height, depth
+    if(v[3] == 0 || v[4] == 0 || v[1] + v[3] > 16384 || v[2] + v[4] > 16384) {
+        return false;
+    }
+    // The layers of a background are listed together
+    int set = pack->parallax_count - 1;
+    if(set < 0 || pack->parallax[set].fingerprint != fp) {
+        for(int i = 0; i < pack->parallax_count; i++) {
+            if(pack->parallax[i].fingerprint == fp) {
+                return false; // listed apart
+            }
+        }
+        if(pack->parallax_count >= HD_PACK_MAX_PARALLAX) {
+            return false;
+        }
+        set = pack->parallax_count++;
+        pack->parallax[set].fingerprint = fp;
+        pack->parallax[set].count = 0;
+    }
+    if(pack->parallax[set].count >= HD_PACK_MAX_PARALLAX_LAYERS) {
+        return false;
+    }
+    const int file = find_or_add_file(pack, stem);
+    if(file < 0) {
+        return false;
+    }
+    hd_pack_parallax_layer *layer = &pack->parallax[set].layers[pack->parallax[set].count++];
+    memset(layer, 0, sizeof(*layer));
+    layer->art.fingerprint = fp;
+    layer->art.file = (uint16_t)file;
+    layer->art.layer = (uint16_t)v[0];
+    layer->art.x = (uint16_t)v[1];
+    layer->art.y = (uint16_t)v[2];
+    layer->art.w = (uint16_t)v[3];
+    layer->art.h = (uint16_t)v[4];
+    layer->depth = (float)v[5] / 1000.0f;
+    return true;
+}
+
+bool hd_pack_parse_parallax(hd_pack *pack, const char *tsv) {
+    const size_t len = strlen(tsv);
+    char *text = omf_malloc(len + 1);
+    memcpy(text, tsv, len + 1);
+    int line_no = 0;
+    bool ok = true;
+    char *line = text;
+    while(line != NULL && *line && ok) {
+        char *eol = strchr(line, '\n');
+        char *next = NULL;
+        if(eol != NULL) {
+            *eol = 0;
+            next = eol + 1;
+        }
+        size_t n = strlen(line);
+        if(n > 0 && line[n - 1] == '\r') {
+            line[n - 1] = 0;
+        }
+        line_no++;
+        if(line[0] != 0 && line[0] != '#' && !parse_parallax_line(pack, line)) {
+            log_error("HD pack: %s/parallax.tsv line %d is malformed: no parallax", pack->dir, line_no);
+            ok = false;
+        }
+        line = next;
+    }
+    omf_free(text);
+    if(!ok) {
+        pack->parallax_count = 0;
+    }
+    return ok;
+}
+
+int hd_pack_find_parallax(const hd_pack *pack, uint64_t background_fingerprint, const hd_pack_parallax_layer **layers) {
+    if(pack == NULL) {
+        return 0;
+    }
+    for(int i = 0; i < pack->parallax_count; i++) {
+        if(pack->parallax[i].fingerprint == background_fingerprint) {
+            *layers = pack->parallax[i].layers;
+            return pack->parallax[i].count;
+        }
+    }
+    return 0;
+}
+
+int hd_pack_parallax_count(const hd_pack *pack) {
+    return pack != NULL ? pack->parallax_count : 0;
+}
+
+float hd_parallax_shift(float depth, float move) {
+    const float d = depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
+    return -(1.0f - d) * move;
+}
+
 hd_pack *hd_pack_open(const char *dir) {
     if(dir == NULL || *dir == 0) {
         return NULL;
@@ -320,7 +458,19 @@ hd_pack *hd_pack_open(const char *dir) {
     hd_pack *pack = hd_pack_parse(dir, str_c(&text));
     str_free(&text);
     if(pack != NULL) {
-        log_info("HD pack: %d frames in %d texture arrays from %s", pack->entry_count, pack->file_count, dir);
+        path_from_c(&file, dir);
+        path_append(&file, "parallax.tsv");
+        if(path_exists(&file)) {
+            str_create(&text);
+            if(str_from_file(&text, &file)) {
+                hd_pack_parse_parallax(pack, str_c(&text));
+            } else {
+                log_error("HD pack: cannot read %s", path_c(&file));
+            }
+            str_free(&text);
+        }
+        log_info("HD pack: %d frames in %d texture arrays from %s, %d backgrounds with parallax layers",
+                 pack->entry_count, pack->file_count, dir, pack->parallax_count);
     }
     return pack;
 }

@@ -57,7 +57,7 @@ Each phase ends with an **exit gate**. A phase isn't started until the previous 
 
 ### Phase 9: 2.5D arenas & environmental effects
 - Layered parallax backgrounds with depth, per-arena ambient effects (fire pit embers, power plant arcs, weather), hazard visuals driven by BK hazard events.
-- **Exit gate:** parallax never moves the gameplay plane; hazard visuals line up with the hazard hit timing in RECs.
+- **Exit gate:** parallax never moves the gameplay plane; hazard visuals line up with the hazard hit timing in RECs. *(Done: see [doc 20](20-phase9-results.md). Placeholder layers cut from the original backgrounds; real layered art comes with the art.)*
 
 ### Phase 10: Modern HUD
 - Screen-space HUD with SDF fonts, animated bars in presentation time, round/announcer graphics, menu reskin path.

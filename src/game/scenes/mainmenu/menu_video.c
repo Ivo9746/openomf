@@ -195,6 +195,15 @@ static void bloom_toggled(component *c, void *userdata, int pos) {
     hd_pack_configure_bloom((hd_bloom)pos);
 }
 
+// OpenGL3-HD parallax and arena ambience (docs/hd-remaster/20-phase9-results.md), applied from the next frame.
+static void parallax_toggled(component *c, void *userdata, int pos) {
+    hd_pack_configure_parallax(pos != 0);
+}
+
+static void ambient_toggled(component *c, void *userdata, int pos) {
+    hd_pack_configure_ambient((hd_ambient)pos);
+}
+
 // OpenGL3-HD: widescreen arenas on or off, applied from the next frame.
 static void widescreen_toggled(component *c, void *userdata, int pos) {
     hd_pack_configure_widescreen(pos != 0);
@@ -361,6 +370,57 @@ static void menu_hd_done(component *c, void *userdata) {
     menu_finish(component_get_parent(c));
 }
 
+// OpenGL3-HD effects: particles, shake, light and the arenas (docs/hd-remaster/20-phase9-results.md). A page of
+// their own: with parallax and ambience, HD OPTIONS has no room for all of them.
+static component *menu_hd_effects_create(scene *s) {
+    const char *offon_opts[] = {"OFF", "ON"};
+    settings *setting = settings_get();
+    component *menu = menu_create();
+    menu_attach(menu, label_create_title("HD EFFECTS"));
+    menu_attach(menu, filler_create());
+    const char *particle_opts[] = {"OFF", "ON", "REPLACE"};
+    menu_attach(menu,
+                textselector_create_bind_opts("PARTICLES",
+                                              "With the OpenGL3-HD renderer: sparks, dust and explosions. "
+                                              "Replace hides the original sparks and scrap.",
+                                              particles_toggled, NULL, &setting->video.particles, particle_opts, 3));
+    const char *shake_opts[] = {"CLASSIC", "SMOOTH", "REDUCED", "OFF"};
+    menu_attach(menu,
+                textselector_create_bind_opts("SHAKE",
+                                              "With the OpenGL3-HD renderer: smooth moves the screen between "
+                                              "ticks too. Classic is the original.",
+                                              screen_shake_toggled, NULL, &setting->video.screen_shake, shake_opts, 4));
+    menu_attach(menu, textselector_create_bind_opts("LIGHTING",
+                                                    "With the OpenGL3-HD renderer: arena light, and light from hits "
+                                                    "and explosions.",
+                                                    lighting_toggled, NULL, &setting->video.lighting, offon_opts, 2));
+    const char *shadow_opts[] = {"CLASSIC", "SOFT"};
+    menu_attach(menu, textselector_create_bind_opts("SHADOWS",
+                                                    "With the OpenGL3-HD renderer: soft shadows under the robots. "
+                                                    "Classic is the original.",
+                                                    shadows_toggled, NULL, &setting->video.shadows, shadow_opts, 2));
+    const char *bloom_opts[] = {"OFF", "LOW", "HIGH"};
+    menu_attach(menu, textselector_create_bind_opts("BLOOM",
+                                                    "With the OpenGL3-HD renderer: a glow around light brighter "
+                                                    "than white.",
+                                                    bloom_toggled, NULL, &setting->video.bloom, bloom_opts, 3));
+    menu_attach(menu, textselector_create_bind_opts("PARALLAX",
+                                                    "With the OpenGL3-HD renderer and an HD pack with background "
+                                                    "layers: far layers shake less.",
+                                                    parallax_toggled, NULL, &setting->video.parallax, offon_opts, 2));
+    const char *ambient_opts[] = {"OFF", "LOW", "HIGH"};
+    menu_attach(menu, textselector_create_bind_opts("AMBIENT",
+                                                    "With the OpenGL3-HD renderer: embers, sparks and dust in the "
+                                                    "arenas, and glowing hazards.",
+                                                    ambient_toggled, NULL, &setting->video.ambient, ambient_opts, 3));
+    menu_attach(menu, button_create("DONE", "Back to the HD options.", false, false, menu_hd_done, s));
+    return menu;
+}
+
+static void menu_enter_hd_effects(component *c, void *userdata) {
+    menu_set_submenu(component_get_parent(c), menu_hd_effects_create(userdata));
+}
+
 // OpenGL3-HD options. A menu of their own: the video menu has no room for more rows.
 component *menu_hd_create(scene *s) {
     const char *offon_opts[] = {"OFF", "ON"};
@@ -384,32 +444,10 @@ component *menu_hd_create(scene *s) {
                                       "Off shows each tick as it is.",
                                       interpolation_toggled, NULL, &setting->video.interpolation, offon_opts, 2);
     menu_attach(menu, interpolation);
-    const char *particle_opts[] = {"OFF", "ON", "REPLACE"};
     menu_attach(menu,
-                textselector_create_bind_opts("PARTICLES",
-                                              "With the OpenGL3-HD renderer: sparks, dust and explosions. "
-                                              "Replace hides the original sparks and scrap.",
-                                              particles_toggled, NULL, &setting->video.particles, particle_opts, 3));
-    const char *shake_opts[] = {"CLASSIC", "SMOOTH", "REDUCED", "OFF"};
-    menu_attach(menu,
-                textselector_create_bind_opts("SCREEN SHAKE",
-                                              "With the OpenGL3-HD renderer: smooth moves the screen between "
-                                              "ticks too. Classic is the original.",
-                                              screen_shake_toggled, NULL, &setting->video.screen_shake, shake_opts, 4));
-    menu_attach(menu, textselector_create_bind_opts("LIGHTING",
-                                                    "With the OpenGL3-HD renderer: arena light, and light from hits "
-                                                    "and explosions.",
-                                                    lighting_toggled, NULL, &setting->video.lighting, offon_opts, 2));
-    const char *shadow_opts[] = {"CLASSIC", "SOFT"};
-    menu_attach(menu, textselector_create_bind_opts("SHADOWS",
-                                                    "With the OpenGL3-HD renderer: soft shadows under the robots. "
-                                                    "Classic is the original.",
-                                                    shadows_toggled, NULL, &setting->video.shadows, shadow_opts, 2));
-    const char *bloom_opts[] = {"OFF", "LOW", "HIGH"};
-    menu_attach(menu, textselector_create_bind_opts("BLOOM",
-                                                    "With the OpenGL3-HD renderer: a glow around light brighter "
-                                                    "than white.",
-                                                    bloom_toggled, NULL, &setting->video.bloom, bloom_opts, 3));
+                button_create("EFFECTS", "Particles, screen shake, light, shadows, glow, parallax and arena ambience.",
+                              false, false, menu_enter_hd_effects, s));
+    menu_attach(menu, filler_create());
     static char done_help[96];
     snprintf(done_help, sizeof(done_help), "Back to configuration. OpenOMF HD build %s, unofficial.",
              get_hd_edition_string());

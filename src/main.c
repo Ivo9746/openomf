@@ -53,6 +53,8 @@ int main(int argc, char *argv[]) {
     init_flags.lighting = -1;
     init_flags.shadows = -1;
     init_flags.bloom = -1;
+    init_flags.parallax = -1;
+    init_flags.ambient = -1;
 
 #if defined(USE_ARGTABLE)
     struct arg_lit *help = arg_lit0("h", "help", "print this help and exit");
@@ -117,6 +119,12 @@ int main(int argc, char *argv[]) {
     struct arg_str *shadows =
         arg_str0(NULL, "shadows", "<classic|soft>", "OpenGL3-HD: shadows, whatever the setting says");
     struct arg_str *bloom = arg_str0(NULL, "bloom", "<off|low|high>", "OpenGL3-HD: glow, whatever the setting says");
+    struct arg_str *parallax =
+        arg_str0(NULL, "parallax", "<off|on>", "OpenGL3-HD: background layers move by depth, over the setting");
+    struct arg_str *ambient =
+        arg_str0(NULL, "ambient", "<off|low|high>", "OpenGL3-HD: arena ambience and hazard glow, over the setting");
+    struct arg_lit *hazard_check =
+        arg_lit0(NULL, "hazard-check", "Check that hazard hits happen where a hazard is drawn (regression tests)");
     struct arg_file *effects_trace =
         arg_file0(NULL, "effects-trace", "<file>", "Log the effects started and cancelled (regression tests)");
     struct arg_int *rollback_test = arg_int0(NULL, "rollback-test", "<ticks>",
@@ -161,6 +169,9 @@ int main(int argc, char *argv[]) {
                         lighting,
                         shadows,
                         bloom,
+                        parallax,
+                        ambient,
+                        hazard_check,
                         effects_trace,
                         rollback_test,
                         end};
@@ -418,6 +429,29 @@ int main(int argc, char *argv[]) {
             goto exit_0;
         }
     }
+    if(parallax->count > 0) {
+        if(strcmp(parallax->sval[0], "off") == 0) {
+            init_flags.parallax = 0;
+        } else if(strcmp(parallax->sval[0], "on") == 0) {
+            init_flags.parallax = 1;
+        } else {
+            fprintf(stderr, "--parallax must be off or on\n");
+            goto exit_0;
+        }
+    }
+    if(ambient->count > 0) {
+        const char *names[] = {"off", "low", "high"};
+        for(int i = 0; i < 3; i++) {
+            if(strcmp(ambient->sval[0], names[i]) == 0) {
+                init_flags.ambient = i;
+            }
+        }
+        if(init_flags.ambient < 0) {
+            fprintf(stderr, "--ambient must be off, low or high\n");
+            goto exit_0;
+        }
+    }
+    init_flags.hazard_check = hazard_check->count > 0;
     if(effects_trace->count > 0) {
         path_from_c(&init_flags.effects_trace, effects_trace->filename[0]);
     }

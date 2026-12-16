@@ -159,9 +159,11 @@ $ cmake -E env OMF_UPDATE_GOLDENS=1 ctest -C Debug -L "rec|soak"
 $ cmake -E env OMF_UPDATE_GOLDENS=1 ctest -C Debug -L shot     # after an intended visual change
 ```
 
-The screenshot tests switch the HD effects (particles, screen shake v2, lighting, soft shadows, bloom) off unless a
-test asks for them. The `light` tests and the lit run of `tour.scenes` use the 2× placeholder pack with normal maps
-(`hdtool placeholder ... --normals`). See `docs/hd-remaster/19-phase8-results.md`.
+The screenshot tests switch the HD effects (particles, screen shake v2, lighting, soft shadows, bloom, parallax, arena
+ambience) off unless a test asks for them. The `light` tests and the lit run of `tour.scenes` use the 2× placeholder
+pack with normal maps (`hdtool placeholder ... --normals`). See `docs/hd-remaster/19-phase8-results.md`. The `arena`
+tests and the arena run of `tour.scenes` also use its parallax layers (`--parallax`), and the `hazard` tests check
+that hazard hits happen where hazards are drawn. See `docs/hd-remaster/20-phase9-results.md`.
 
 `run_rectests.sh` still works on Linux and macOS; it checks REC assertions only.
 

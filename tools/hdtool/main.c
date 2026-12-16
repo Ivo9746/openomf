@@ -3,12 +3,14 @@
  *
  *   hdtool inventory   <resource dir> <out.tsv>
  *   hdtool export      <resource dir> <out dir>
- *   hdtool placeholder <resource dir> <pack dir> [scale] [--normals]
+ *   hdtool placeholder <resource dir> <pack dir> [scale] [--normals] [--parallax]
  *   hdtool validate    <resource dir> <pack dir> [report.txt]
  *   hdtool check-keys  <resource dir>
  *   hdtool pack        <resource dir> <pack dir> <out dir> [file...]   (file: e.g. FIGHTR0 or ARENA0.BK; none: all)
  *
- * The HD pack format is described in docs/hd-remaster/13-phase3-results.md.
+ * The HD pack format is described in docs/hd-remaster/13-phase3-results.md; parallax layers of scene backgrounds
+ * (parallax/<SCENE>/layers.tsv and its images, compiled to PLX-<SCENE>.ktx2 and parallax.tsv) in
+ * docs/hd-remaster/20-phase9-results.md.
  */
 #include "inventory.h"
 #include "formats/af.h"
@@ -16,6 +18,7 @@
 #include "formats/error.h"
 #include "resources/af.h"
 #include "resources/bk_info.h"
+#include "resources/frame_key.h"
 #include "resources/modmanager.h"
 #include "utils/allocator.h"
 #include "utils/compat.h"
@@ -418,6 +421,187 @@ static void placeholder_normals(const uint8_t *art, int w, int h, int scale, uin
     free(height);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Parallax layers of scene backgrounds: parallax/<SCENE>/layers.tsv lists the layers back to front, one per line:
+// image file (in that folder) and depth in thousandths (1000 = the playfield). Every layer covers the whole
+// background at the pack's scale; its transparent parts show the layers behind it.
+
+#define PARALLAX_MAX_LAYERS 8 // as HD_PACK_MAX_PARALLAX_LAYERS
+#define PARALLAX_DEPTH_MIN 100
+
+typedef struct parallax_set {
+    char scene[16];
+    int count;
+    char image[PARALLAX_MAX_LAYERS][64];
+    int depth[PARALLAX_MAX_LAYERS];
+} parallax_set;
+
+// The background of a scene file (e.g. ARENA0) and its first palette. *pixels: free with free().
+static bool load_background(const char *resource_dir, const char *scene, int *w, int *h, uint8_t **pixels,
+                            vga_palette *pal) {
+    char file[1024];
+    path_printf(file, sizeof(file), "%s/%s.BK", resource_dir, scene);
+    path p;
+    path_from_c(&p, file);
+    sd_bk_file bk;
+    sd_bk_create(&bk);
+    bool ok = sd_bk_load(&bk, &p) == SD_SUCCESS;
+    const sd_vga_image *img = ok ? sd_bk_get_background(&bk) : NULL;
+    ok = img != NULL && img->w > 0 && img->h > 0;
+    if(ok) {
+        *w = (int)img->w;
+        *h = (int)img->h;
+        *pixels = malloc((size_t)img->w * img->h);
+        memcpy(*pixels, img->data, (size_t)img->w * img->h);
+        memset(pal, 0, sizeof(*pal));
+        if(bk.palette_count > 0) {
+            *pal = *sd_bk_get_palette(&bk, 0);
+        }
+    } else {
+        fprintf(stderr, "hdtool: %s has no background\n", file);
+    }
+    sd_bk_free(&bk);
+    return ok;
+}
+
+// Read parallax/<scene>/layers.tsv. false (and a message) if it is malformed.
+static bool read_parallax_set(const char *pack_dir, const char *scene, parallax_set *set) {
+    char file[1024];
+    path_printf(file, sizeof(file), "%s/parallax/%s/layers.tsv", pack_dir, scene);
+    FILE *in = fopen(file, "rb");
+    if(in == NULL) {
+        fprintf(stderr, "hdtool: cannot read %s\n", file);
+        return false;
+    }
+    memset(set, 0, sizeof(*set));
+    path_printf(set->scene, sizeof(set->scene), "%s", scene);
+    char line[256];
+    bool ok = true;
+    while(ok && fgets(line, sizeof(line), in) != NULL) {
+        line[strcspn(line, "\r\n")] = 0;
+        if(line[0] == 0 || line[0] == '#') {
+            continue;
+        }
+        char *tab = strchr(line, '\t');
+        ok = tab != NULL && set->count < PARALLAX_MAX_LAYERS && tab - line < 64 && tab != line &&
+             strchr(line, '/') == NULL && strchr(line, '\\') == NULL;
+        if(ok) {
+            *tab = 0;
+            const int depth = atoi(tab + 1);
+            ok = depth >= PARALLAX_DEPTH_MIN && depth <= 1000;
+            path_printf(set->image[set->count], sizeof(set->image[0]), "%s", line);
+            set->depth[set->count++] = depth;
+        }
+    }
+    fclose(in);
+    if(!ok || set->count == 0) {
+        fprintf(stderr, "hdtool: %s is malformed (lines: image, tab, depth %d..1000; at most %d)\n", file,
+                PARALLAX_DEPTH_MIN, PARALLAX_MAX_LAYERS);
+        return false;
+    }
+    return true;
+}
+
+static int compare_scene_names(const void *a, const void *b) {
+    return strcmp((const char *)a, (const char *)b);
+}
+
+// The scenes with a parallax folder, sorted. Returns their number (at most max).
+static int list_parallax_scenes(const char *pack_dir, char (*names)[16], int max) {
+    char dir[1024];
+    path_printf(dir, sizeof(dir), "%s/parallax", pack_dir);
+    path p;
+    path_from_c(&p, dir);
+    if(!path_is_directory(&p)) {
+        return 0;
+    }
+    list entries;
+    list_create(&entries);
+    path_glob(&p, &entries, "*");
+    int n = 0;
+    iterator it;
+    path *entry;
+    list_iter_begin(&entries, &it);
+    foreach(it, entry) {
+        str fn;
+        path_filename(entry, &fn);
+        if(path_is_directory(entry) && str_c(&fn)[0] != '.' && strlen(str_c(&fn)) < 16 && n < max) {
+            path_printf(names[n++], 16, "%s", str_c(&fn));
+        }
+        str_free(&fn);
+    }
+    list_free(&entries);
+    qsort(names, (size_t)n, sizeof(names[0]), compare_scene_names);
+    return n;
+}
+
+// Placeholder layers of the arenas: the background scaled up, cut into a far layer (all of it), a middle one (from
+// row 90 down) and the floor (from row 150 down, at the depth of the playfield), with soft edges.
+static int placeholder_parallax(const char *resource_dir, const char *pack_dir, int scale) {
+    static const int cut_row[3] = {0, 90, 150};
+    static const int depth[3] = {400, 700, 1000};
+    int sets = 0;
+    for(int a = 0; a < 5; a++) {
+        char scene[16];
+        path_printf(scene, sizeof(scene), "ARENA%d", a);
+        int w, h;
+        uint8_t *pixels;
+        vga_palette pal;
+        if(!load_background(resource_dir, scene, &w, &h, &pixels, &pal)) {
+            return 2;
+        }
+        for(int s = 1; s < scale; s *= 2) {
+            uint8_t *next = malloc((size_t)w * (size_t)h * 4);
+            scale2x(pixels, w, h, next);
+            free(pixels);
+            pixels = next;
+            w *= 2;
+            h *= 2;
+        }
+        char file[1024];
+        path_printf(file, sizeof(file), "%s/parallax/%s/layers.tsv", pack_dir, scene);
+        make_parent_dirs(file);
+        FILE *tsv = fopen(file, "wb");
+        bool ok = tsv != NULL;
+        if(ok) {
+            fprintf(tsv, "# image\tdepth (1000 = playfield), back to front\n");
+        }
+        uint8_t *rgba = malloc((size_t)w * (size_t)h * 4);
+        for(int k = 0; k < 3 && ok; k++) {
+            const float edge = 8.0f * (float)scale;
+            for(int y = 0; y < h; y++) {
+                const float t = ((float)y - (float)(cut_row[k] * scale)) / edge;
+                const uint8_t alpha = k == 0 ? 255 : (uint8_t)(t <= 0.0f ? 0 : t >= 1.0f ? 255 : t * 255.0f + 0.5f);
+                for(int x = 0; x < w; x++) {
+                    const vga_color *col = &pal.colors[pixels[(size_t)y * w + x]];
+                    uint8_t *o = &rgba[((size_t)y * w + x) * 4];
+                    o[0] = col->r;
+                    o[1] = col->g;
+                    o[2] = col->b;
+                    o[3] = alpha;
+                }
+            }
+            path_printf(file, sizeof(file), "%s/parallax/%s/layer%d.png", pack_dir, scene, k);
+            ok = write_rgba(file, w, h, rgba);
+            if(ok) {
+                fprintf(tsv, "layer%d.png\t%d\n", k, depth[k]);
+            }
+        }
+        free(rgba);
+        free(pixels);
+        if(tsv != NULL) {
+            fclose(tsv);
+        }
+        if(!ok) {
+            fprintf(stderr, "hdtool: cannot write %s\n", file);
+            return 2;
+        }
+        sets++;
+    }
+    printf("hdtool: wrote placeholder parallax layers for %d arenas to %s/parallax\n", sets, pack_dir);
+    return 0;
+}
+
 static int cmd_placeholder(const hd_inventory *inv, const char *pack_dir, int scale, bool normals) {
     make_dirs(pack_dir);
     char file[1024];
@@ -814,6 +998,45 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
         }
     }
 
+    // Parallax layers: every image of a set at the scale of the pack, its scene a background of the game
+    char scenes[32][16];
+    const int scene_count = list_parallax_scenes(pack_dir, scenes, 32);
+    for(int s = 0; s < scene_count; s++) {
+        parallax_set set;
+        char rel[256];
+        path_printf(rel, sizeof(rel), "parallax/%s/layers.tsv", scenes[s]);
+        name_set_add(&used, rel);
+        if(!read_parallax_set(pack_dir, scenes[s], &set)) {
+            say(&r, "  error: %s is malformed\n", rel);
+            continue;
+        }
+        int bw = 0, bh = 0;
+        uint8_t *pixels = NULL;
+        vga_palette pal;
+        if(!load_background(inv->resource_dir, set.scene, &bw, &bh, &pixels, &pal)) {
+            say(&r, "  error: parallax/%s: the game has no background %s.BK\n", set.scene, set.scene);
+            continue;
+        }
+        free(pixels);
+        for(int k = 0; k < set.count; k++) {
+            path_printf(rel, sizeof(rel), "parallax/%s/%s", set.scene, set.image[k]);
+            name_set_add(&used, rel);
+            path_printf(file, sizeof(file), "%s/%s", pack_dir, rel);
+            int lw = 0, lh = 0;
+            uint8_t *layer = read_rgba(file, &lw, &lh);
+            if(layer == NULL) {
+                say(&r, "  error: %s cannot be read\n", rel);
+            } else if(lw != bw * pack.scale || lh != bh * pack.scale) {
+                say(&r, "  error: %s is %dx%d, expected %dx%d (background %dx%d, scale %d)\n", rel, lw, lh,
+                    bw * pack.scale, bh * pack.scale, bw, bh, pack.scale);
+            }
+            free(layer);
+        }
+    }
+    if(scene_count > 0) {
+        printf("hdtool: %d backgrounds with parallax layers\n", scene_count);
+    }
+
     qsort(used.names, (size_t)used.count, sizeof(char *), compare_strings);
     int orphans = 0;
     find_orphans(pack_dir, "", &used, &r, &orphans);
@@ -1147,6 +1370,84 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
     return 0;
 }
 
+// Parallax layers of a scene: PLX-<scene>.ktx2, the layers one above the other on as few pages as possible, and
+// their lines in parallax.tsv (by the fingerprint of the scene's background in the game).
+static int pack_parallax(const hd_inventory *inv, const char *pack_dir, const char *out_dir, const char *scene,
+                         FILE *index, double *bytes) {
+    parallax_set set;
+    if(!read_parallax_set(pack_dir, scene, &set)) {
+        return 1;
+    }
+    int bw, bh;
+    uint8_t *background;
+    vga_palette pal;
+    if(!load_background(inv->resource_dir, scene, &bw, &bh, &background, &pal)) {
+        return 1;
+    }
+    char hex[FRAME_FINGERPRINT_HEX_SIZE];
+    frame_fingerprint_hex(frame_fingerprint(bw, bh, -1, background), hex);
+    free(background);
+
+    char file[1024];
+    uint8_t *images[PARALLAX_MAX_LAYERS] = {0};
+    int w = 0, h = 0;
+    bool ok = true;
+    for(int k = 0; k < set.count && ok; k++) {
+        path_printf(file, sizeof(file), "%s/parallax/%s/%s", pack_dir, scene, set.image[k]);
+        int lw, lh;
+        images[k] = read_rgba(file, &lw, &lh);
+        ok = images[k] != NULL && (k == 0 || (lw == w && lh == h));
+        w = lw;
+        h = lh;
+        if(!ok) {
+            fprintf(stderr, "hdtool: %s cannot be read or differs in size from the first layer\n", file);
+        }
+    }
+    int page_size = 256;
+    while(ok && page_size < w + 2 * PACK_GUTTER && page_size < PACK_PAGE_SIZE) {
+        page_size *= 2;
+    }
+    while(ok && page_size < h + 2 * PACK_GUTTER && page_size < PACK_PAGE_SIZE) {
+        page_size *= 2;
+    }
+    ok = ok && w + 2 * PACK_GUTTER <= page_size && h + 2 * PACK_GUTTER <= page_size;
+    const int per_page = ok ? (page_size - PACK_GUTTER) / (h + PACK_GUTTER) : 1;
+    const int pages = (set.count + per_page - 1) / per_page;
+    uint8_t *data[PARALLAX_MAX_LAYERS] = {0};
+    const size_t page_bytes = (size_t)page_size * (size_t)page_size * 4;
+    for(int p = 0; p < pages && ok; p++) {
+        data[p] = calloc(1, page_bytes);
+    }
+    for(int k = 0; k < set.count && ok; k++) {
+        const int page = k / per_page;
+        const int y0 = PACK_GUTTER + (k % per_page) * (h + PACK_GUTTER);
+        for(int row = 0; row < h; row++) {
+            uint8_t *dst = data[page] + ((size_t)(y0 + row) * (size_t)page_size + PACK_GUTTER) * 4;
+            const uint8_t *src = images[k] + (size_t)row * (size_t)w * 4;
+            for(int col = 0; col < w; col++) {
+                const unsigned a = src[col * 4 + 3];
+                for(int ch = 0; ch < 3; ch++) {
+                    dst[col * 4 + ch] = (uint8_t)((src[col * 4 + ch] * a + 127) / 255); // premultiply
+                }
+                dst[col * 4 + 3] = (uint8_t)a;
+            }
+        }
+        fprintf(index, "%s\tPLX-%s\t%d\t%d\t%d\t%d\t%d\t%d\n", hex, scene, page, PACK_GUTTER, y0, w, h, set.depth[k]);
+    }
+    if(ok) {
+        path_printf(file, sizeof(file), "%s/PLX-%s.ktx2", out_dir, scene);
+        ok = write_ktx2(file, page_size, pages, data, true);
+        *bytes += (double)page_bytes * pages;
+        printf("hdtool: %s: %d parallax layers on %d page(s) of %dx%d\n", scene, set.count, pages, page_size,
+               page_size);
+    }
+    for(int k = 0; k < PARALLAX_MAX_LAYERS; k++) {
+        free(images[k]);
+        free(data[k]);
+    }
+    return ok ? 0 : 1;
+}
+
 static int cmd_pack(const hd_inventory *inv, const char *pack_dir, const char *out_dir, int nfiles, char **files) {
     make_dirs(out_dir);
     char file[1024];
@@ -1176,6 +1477,32 @@ static int cmd_pack(const hd_inventory *inv, const char *pack_dir, const char *o
         }
     }
     fclose(index);
+
+    // Parallax layers: of the scenes named, or of all
+    char scenes[32][16];
+    const int scene_count = ret == 0 ? list_parallax_scenes(pack_dir, scenes, 32) : 0;
+    path_printf(file, sizeof(file), "%s/parallax.tsv", out_dir);
+    remove(file);
+    if(scene_count > 0) {
+        FILE *plx = fopen(file, "wb");
+        if(plx == NULL) {
+            fprintf(stderr, "hdtool: cannot write %s\n", file);
+            return 2;
+        }
+        fprintf(plx, "# background fingerprint\ttexture\tlayer\tx\ty\twidth\theight\tdepth (1000 = playfield)\n");
+        for(int s = 0; s < scene_count && ret == 0; s++) {
+            bool named = nfiles == 0;
+            for(int i = 0; i < nfiles && !named; i++) {
+                frame_key tmp;
+                frame_key_set(&tmp, FRAME_SOURCE_BK, files[i], 0, 0, 0);
+                named = strcmp(tmp.file, scenes[s]) == 0;
+            }
+            if(named) {
+                ret = pack_parallax(inv, pack_dir, out_dir, scenes[s], plx, &bytes);
+            }
+        }
+        fclose(plx);
+    }
     if(ret == 0) {
         printf("hdtool: %.1f MB of RGBA8 texture arrays in %s\n", bytes / (1024.0 * 1024.0), out_dir);
     }
@@ -1322,7 +1649,8 @@ static int usage(void) {
     fprintf(stderr, "usage:\n"
                     "  hdtool inventory   <resource dir> <out.tsv>\n"
                     "  hdtool export      <resource dir> <out dir>\n"
-                    "  hdtool placeholder <resource dir> <pack dir> [scale: 2, 4 or 8; default 4] [--normals]\n"
+                    "  hdtool placeholder <resource dir> <pack dir> [scale: 2, 4 or 8; default 4] [--normals] "
+                    "[--parallax]\n"
                     "  hdtool validate    <resource dir> <pack dir> [report.txt]\n"
                     "  hdtool check-keys  <resource dir>\n"
                     "  hdtool pack        <resource dir> <pack dir> <out dir> [file...]\n");
@@ -1344,12 +1672,27 @@ int main(int argc, char *argv[]) {
         ret = cmd_inventory(&inv, argv[3]);
     } else if(strcmp(cmd, "export") == 0 && argc == 4) {
         ret = cmd_export(&inv, argv[3]);
-    } else if(strcmp(cmd, "placeholder") == 0 && argc >= 4 && argc <= 6) {
-        const bool normals = strcmp(argv[argc - 1], "--normals") == 0;
-        const int rest = argc - (normals ? 1 : 0);
-        int scale = rest == 5 ? atoi(argv[4]) : 4;
-        ret = (rest <= 5 && (scale == 2 || scale == 4 || scale == 8)) ? cmd_placeholder(&inv, argv[3], scale, normals)
-                                                                      : usage();
+    } else if(strcmp(cmd, "placeholder") == 0 && argc >= 4 && argc <= 7) {
+        bool normals = false, parallax = false, args_ok = true;
+        int scale = 4, numbers = 0;
+        for(int i = 4; i < argc; i++) {
+            if(strcmp(argv[i], "--normals") == 0) {
+                normals = true;
+            } else if(strcmp(argv[i], "--parallax") == 0) {
+                parallax = true;
+            } else {
+                scale = atoi(argv[i]);
+                args_ok = args_ok && numbers++ == 0;
+            }
+        }
+        if(args_ok && (scale == 2 || scale == 4 || scale == 8)) {
+            ret = cmd_placeholder(&inv, argv[3], scale, normals);
+            if(ret == 0 && parallax) {
+                ret = placeholder_parallax(argv[2], argv[3], scale);
+            }
+        } else {
+            ret = usage();
+        }
     } else if(strcmp(cmd, "pack") == 0 && argc >= 5) {
         ret = cmd_pack(&inv, argv[3], argv[4], argc - 5, argv + 5);
     } else if(strcmp(cmd, "check-keys") == 0 && argc == 3) {

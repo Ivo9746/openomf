@@ -45,6 +45,7 @@ typedef struct hd_inventory {
     int pixel_buffer_count;
     vga_palette *palettes;
     int palette_count;
+    char resource_dir[1024]; // where the game files were read from
 } hd_inventory;
 
 bool hd_inventory_load(hd_inventory *inv, const char *resource_dir);
