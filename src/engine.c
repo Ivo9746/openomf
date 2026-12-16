@@ -10,6 +10,7 @@
 #include "game/gui/osd/osd.h"
 #include "game/presentation/effects.h"
 #include "game/presentation/interpolation.h"
+#include "game/presentation/lighting.h"
 #include "game/presentation/presentation_events.h"
 #include "game/presentation/presentation_trace.h"
 #include "game/presentation/render_snapshot.h"
@@ -55,6 +56,7 @@ static render_snapshot_buffer snapshots;
 static render_snapshot interpolated_snapshot; // too large for the stack
 static interp_stats interpolation_stats;
 static fx_particle particles[EFFECTS_MAX_PARTICLES]; // too large for the stack
+static video_lighting frame_lighting;
 
 int engine_init(const engine_init_flags *init_flags) {
     const settings *setting = settings_get();
@@ -118,6 +120,9 @@ int engine_init(const engine_init_flags *init_flags) {
         (hd_particles)(init_flags->particles >= 0 ? init_flags->particles : setting->video.particles));
     hd_pack_configure_screen_shake(init_flags->screen_shake >= 0 ? init_flags->screen_shake
                                                                  : setting->video.screen_shake);
+    hd_pack_configure_lighting((init_flags->lighting >= 0 ? init_flags->lighting : setting->video.lighting) != 0);
+    hd_pack_configure_shadows((hd_shadows)(init_flags->shadows >= 0 ? init_flags->shadows : setting->video.shadows));
+    hd_pack_configure_bloom((hd_bloom)(init_flags->bloom >= 0 ? init_flags->bloom : setting->video.bloom));
 
     // Initialize everything.
     video_scan_renderers();
@@ -249,19 +254,37 @@ static void engine_render_effects_prepare(const render_snapshot *drawn, float al
     }
 }
 
-static void engine_render_particles(float alpha) {
-    if(!video_hd_presentation() || !video_has_particles() || hd_pack_configured_particles() == HD_PARTICLES_OFF) {
-        return;
-    }
+// The display time in ticks of effects and light. In a hit pause the tick stands still, and so do they.
+static float engine_display_time(float alpha) {
     const render_snapshot *current = render_snapshot_buffer_current(&snapshots);
     const render_snapshot *previous = render_snapshot_buffer_previous(&snapshots);
-    // The display time in ticks. In a hit pause the tick stands still, and so do the particles.
     float time = (float)current->tick;
     if(render_snapshot_can_interpolate(previous, current) && previous->tick != current->tick) {
         time = (float)previous->tick + clampf(alpha, 0.0f, 1.0f);
     }
-    const int count = effects_build(time, particles, EFFECTS_MAX_PARTICLES);
+    return time;
+}
+
+static void engine_render_particles(float alpha) {
+    if(!video_hd_presentation() || !video_has_particles() || hd_pack_configured_particles() == HD_PARTICLES_OFF) {
+        return;
+    }
+    const int count = effects_build(engine_display_time(alpha), particles, EFFECTS_MAX_PARTICLES);
     video_draw_particles(particles, count);
+}
+
+// OpenGL3-HD lighting and bloom. Not set when both are off: the renderer then draws as before Phase 8.
+static void engine_render_lighting(float alpha) {
+    const bool lit = hd_pack_configured_lighting();
+    const hd_bloom bloom = hd_pack_configured_bloom();
+    if(!video_hd_presentation() || !video_has_lighting() || (!lit && bloom == HD_BLOOM_OFF)) {
+        return;
+    }
+    const render_snapshot *current = render_snapshot_buffer_current(&snapshots);
+    if(lighting_build(current->scene_id, engine_display_time(alpha), lit, lighting_bloom_strength((int)bloom),
+                      &frame_lighting)) {
+        video_set_lighting(&frame_lighting);
+    }
 }
 
 // Draws the game from the current snapshot. The caller may draw more on top, and must call video_render_finish().
@@ -288,6 +311,7 @@ static bool engine_render_game(game_state *gs, float alpha) {
     video_render_prepare(game_state_get_framebuffer_options(gs));
     game_state_render_snapshot(gs, snapshot);
     engine_render_particles(alpha);
+    engine_render_lighting(alpha);
     return interpolated;
 }
 

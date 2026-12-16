@@ -182,6 +182,19 @@ static void screen_shake_toggled(component *c, void *userdata, int pos) {
     hd_pack_configure_screen_shake(pos);
 }
 
+// OpenGL3-HD lighting, soft shadows and bloom (docs/hd-remaster/19-phase8-results.md), applied from the next frame.
+static void lighting_toggled(component *c, void *userdata, int pos) {
+    hd_pack_configure_lighting(pos != 0);
+}
+
+static void shadows_toggled(component *c, void *userdata, int pos) {
+    hd_pack_configure_shadows((hd_shadows)pos);
+}
+
+static void bloom_toggled(component *c, void *userdata, int pos) {
+    hd_pack_configure_bloom((hd_bloom)pos);
+}
+
 // OpenGL3-HD: widescreen arenas on or off, applied from the next frame.
 static void widescreen_toggled(component *c, void *userdata, int pos) {
     hd_pack_configure_widescreen(pos != 0);
@@ -383,6 +396,20 @@ component *menu_hd_create(scene *s) {
                                               "With the OpenGL3-HD renderer: smooth moves the screen between "
                                               "ticks too. Classic is the original.",
                                               screen_shake_toggled, NULL, &setting->video.screen_shake, shake_opts, 4));
+    menu_attach(menu, textselector_create_bind_opts("LIGHTING",
+                                                    "With the OpenGL3-HD renderer: arena light, and light from hits "
+                                                    "and explosions.",
+                                                    lighting_toggled, NULL, &setting->video.lighting, offon_opts, 2));
+    const char *shadow_opts[] = {"CLASSIC", "SOFT"};
+    menu_attach(menu, textselector_create_bind_opts("SHADOWS",
+                                                    "With the OpenGL3-HD renderer: soft shadows under the robots. "
+                                                    "Classic is the original.",
+                                                    shadows_toggled, NULL, &setting->video.shadows, shadow_opts, 2));
+    const char *bloom_opts[] = {"OFF", "LOW", "HIGH"};
+    menu_attach(menu, textselector_create_bind_opts("BLOOM",
+                                                    "With the OpenGL3-HD renderer: a glow around light brighter "
+                                                    "than white.",
+                                                    bloom_toggled, NULL, &setting->video.bloom, bloom_opts, 3));
     static char done_help[96];
     snprintf(done_help, sizeof(done_help), "Back to configuration. OpenOMF HD build %s, unofficial.",
              get_hd_edition_string());

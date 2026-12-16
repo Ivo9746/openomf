@@ -91,6 +91,36 @@ int hd_pack_configured_screen_shake(void) {
     return configured_screen_shake;
 }
 
+static bool configured_lighting = false;
+
+void hd_pack_configure_lighting(bool lighting) {
+    configured_lighting = lighting;
+}
+
+bool hd_pack_configured_lighting(void) {
+    return configured_lighting;
+}
+
+static hd_shadows configured_shadows = HD_SHADOWS_CLASSIC;
+
+void hd_pack_configure_shadows(hd_shadows shadows) {
+    configured_shadows = shadows >= 0 && shadows < HD_SHADOWS_COUNT ? shadows : HD_SHADOWS_CLASSIC;
+}
+
+hd_shadows hd_pack_configured_shadows(void) {
+    return configured_shadows;
+}
+
+static hd_bloom configured_bloom = HD_BLOOM_OFF;
+
+void hd_pack_configure_bloom(hd_bloom bloom) {
+    configured_bloom = bloom >= 0 && bloom < HD_BLOOM_COUNT ? bloom : HD_BLOOM_OFF;
+}
+
+hd_bloom hd_pack_configured_bloom(void) {
+    return configured_bloom;
+}
+
 // Split off the next tab-separated field of a line. Returns NULL when the line has no more fields.
 static char *next_field(char **cursor) {
     char *start = *cursor;
@@ -383,15 +413,48 @@ bool hd_pack_parse_ktx2(const uint8_t *buf, size_t len, int *size, int *layers, 
     return true;
 }
 
-bool hd_pack_read_array(const hd_pack *pack, int file, bool mask, int *size, int *layers, uint8_t **data) {
+static const char *array_suffix(hd_pack_array kind) {
+    switch(kind) {
+        case HD_PACK_ARRAY_MASK:
+            return ".mask";
+        case HD_PACK_ARRAY_NORMAL:
+            return ".normal";
+        case HD_PACK_ARRAY_EMISSIVE:
+            return ".emissive";
+        default:
+            return "";
+    }
+}
+
+static void array_path(const hd_pack *pack, int file, hd_pack_array kind, path *p) {
+    char name[HD_PACK_STEM_SIZE + 16];
+    snprintf(name, sizeof(name), "%s%s.ktx2", pack->stems[file], array_suffix(kind));
+    path_from_c(p, pack->dir);
+    path_append(p, name);
+}
+
+bool hd_pack_has_array(const hd_pack *pack, int file, hd_pack_array kind) {
     if(pack == NULL || file < 0 || file >= pack->file_count) {
         return false;
     }
-    char name[HD_PACK_STEM_SIZE + 16];
-    snprintf(name, sizeof(name), "%s%s.ktx2", pack->stems[file], mask ? ".mask" : "");
+    if(kind == HD_PACK_ARRAY_MASK) {
+        return pack->has_mask[file];
+    }
     path p;
-    path_from_c(&p, pack->dir);
-    path_append(&p, name);
+    array_path(pack, file, kind, &p);
+    return path_is_file(&p);
+}
+
+bool hd_pack_read_array(const hd_pack *pack, int file, bool mask, int *size, int *layers, uint8_t **data) {
+    return hd_pack_read_array_of(pack, file, mask ? HD_PACK_ARRAY_MASK : HD_PACK_ARRAY_ALBEDO, size, layers, data);
+}
+
+bool hd_pack_read_array_of(const hd_pack *pack, int file, hd_pack_array kind, int *size, int *layers, uint8_t **data) {
+    if(pack == NULL || file < 0 || file >= pack->file_count) {
+        return false;
+    }
+    path p;
+    array_path(pack, file, kind, &p);
     size_t len = 0;
     if(!path_filesize(&p, &len) || len == 0) {
         log_error("HD pack: cannot read %s", path_c(&p));

@@ -12,6 +12,7 @@
 
 #include "video/enums.h"
 #include "video/surface.h"
+#include "video/video_light.h"
 #include "video/video_particle.h"
 
 #define NATIVE_W 320 ///< Native game resolution width
@@ -161,6 +162,13 @@ uint64_t video_last_present(void);
 bool video_has_particles(void);
 /** @brief Particles to draw over the game objects in this frame; call between render_prepare and render_finish. */
 void video_draw_particles(const video_particle *particles, int count);
+
+/** @brief Whether the renderer lights the picture and draws soft shadows (OpenGL3-HD). */
+bool video_has_lighting(void);
+/** @brief The light of this frame; call between render_prepare and render_finish. Not called: unlit. */
+void video_set_lighting(const video_lighting *lighting);
+/** @brief A soft contact shadow, in drawing order (see renderer.h). */
+void video_draw_soft_shadow(float x, float y, float half_w, float strength);
 
 /**
  * @brief Render a sprite using palette remapping

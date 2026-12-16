@@ -86,6 +86,30 @@ static const fx_emitter emitters[PRESENTATION_EVENT_TYPE_COUNT] = {
 };
 // clang-format on
 
+// The light of a burst. It rises to full strength in attack ticks, then dies down until life. Flicker varies the
+// strength by up to that fraction, smoothly, about twice a tick.
+typedef struct fx_light {
+    float r, g, b;
+    float strength;
+    float radius;
+    float attack, life;
+    float offset_y; // this far below (+) or above (-) the event's position
+    float flicker;
+} fx_light;
+
+// clang-format off
+static const fx_light lights[PRESENTATION_EVENT_TYPE_COUNT] = {
+    [PRESENTATION_EVENT_HIT] =              {1.0f, 0.85f, 0.6f,  0.5f,  50, 0, 10,   0, 0.0f},
+    [PRESENTATION_EVENT_HIT_PROJECTILE] =   {1.0f, 0.65f, 0.3f,  0.6f,  60, 0, 14,   0, 0.15f},
+    [PRESENTATION_EVENT_HIT_HAZARD] =       {0.5f, 0.7f,  1.0f,  0.7f,  70, 0, 16,   0, 0.5f},
+    [PRESENTATION_EVENT_BLOCK] =            {0.45f, 0.7f, 1.0f,  0.35f, 40, 0, 7,    0, 0.0f},
+    [PRESENTATION_EVENT_BLOCK_PROJECTILE] = {0.45f, 0.7f, 1.0f,  0.4f,  45, 0, 8,    0, 0.0f},
+    [PRESENTATION_EVENT_SCRAP] =            {1.0f, 0.6f,  0.25f, 0.5f,  60, 0, 20, -50, 0.3f},
+    [PRESENTATION_EVENT_DEFEAT] =           {1.0f, 0.7f,  0.35f, 0.8f,  90, 2, 40, -50, 0.35f},
+    [PRESENTATION_EVENT_DESTRUCTION] =      {1.0f, 0.65f, 0.3f,  1.0f, 110, 3, 60, -50, 0.4f},
+};
+// clang-format on
+
 typedef struct fx_key {
     uint32_t tick;
     uint8_t type;
@@ -170,7 +194,8 @@ void effects_trace_close(void) {
 }
 
 static float emitter_life(const fx_emitter *e) {
-    float life = 0;
+    const float light_life = lights[e - emitters].strength > 0.0f ? lights[e - emitters].life : 0.0f;
+    float life = light_life;
     for(int i = 0; i < e->layer_count; i++) {
         life = fmaxf(life, e->layers[i].life_max);
     }
@@ -247,7 +272,7 @@ static void start_burst(fx_key *key, const presentation_event *ev, uint32_t now)
     const fx_emitter *e = &emitters[ev->type];
     key->burst = -1;
     key->started = false;
-    if(e->layer_count == 0 || started_recently(ev)) {
+    if((e->layer_count == 0 && lights[ev->type].strength <= 0.0f) || started_recently(ev)) {
         return;
     }
     const float life = emitter_life(e);
@@ -488,6 +513,72 @@ int effects_build(float time, fx_particle *out, int max) {
             continue;
         }
         n += build_burst(b, age, out + n, max - n);
+    }
+    return n;
+}
+
+// Strength of a burst's light after age ticks, 0 when it is out.
+static float light_strength(const fx_light *l, uint32_t seed, float age) {
+    if(l->strength <= 0.0f || age < 0.0f || age >= l->life) {
+        return 0.0f;
+    }
+    float s;
+    if(age < l->attack) {
+        s = age / l->attack;
+    } else {
+        const float k = 1.0f - (age - l->attack) / (l->life - l->attack);
+        s = k * k;
+    }
+    if(l->flicker > 0.0f) {
+        // Smooth noise: a random value every half tick, blended between
+        const float u = age * 2.0f;
+        const float i = floorf(u);
+        const float t = u - i;
+        const float a = hash01(seed, 0x5eed, (uint32_t)i);
+        const float b = hash01(seed, 0x5eed, (uint32_t)i + 1);
+        const float n = mixf(a, b, t * t * (3.0f - 2.0f * t));
+        s *= 1.0f - l->flicker * n;
+    }
+    return s * l->strength;
+}
+
+int effects_build_lights(float time, video_light *out, int max) {
+    int n = 0;
+    float weakest_strength[VIDEO_MAX_LIGHTS];
+    for(int i = 0; i < EFFECTS_MAX_BURSTS && max > 0; i++) {
+        const fx_burst *b = &bursts[i];
+        if(!b->active) {
+            continue;
+        }
+        const fx_light *l = &lights[b->type];
+        const float s = light_strength(l, b->seed, time - (float)b->tick);
+        if(s <= 0.0f) {
+            continue;
+        }
+        int slot = n;
+        if(n >= max || n >= VIDEO_MAX_LIGHTS) {
+            // Full: replace the weakest light if this one is stronger
+            slot = 0;
+            for(int j = 1; j < n; j++) {
+                if(weakest_strength[j] < weakest_strength[slot]) {
+                    slot = j;
+                }
+            }
+            if(weakest_strength[slot] >= s) {
+                continue;
+            }
+        } else {
+            n++;
+        }
+        video_light *o = &out[slot];
+        o->x = b->x;
+        o->y = b->y + l->offset_y;
+        o->radius = l->radius;
+        o->height = l->radius * 0.35f;
+        o->r = l->r * s;
+        o->g = l->g * s;
+        o->b = l->b * s;
+        weakest_strength[slot] = s;
     }
     return n;
 }

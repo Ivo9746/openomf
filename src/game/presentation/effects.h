@@ -21,6 +21,7 @@
 
 #include "game/presentation/presentation_events.h"
 #include "utils/path.h"
+#include "video/video_light.h"
 #include "video/video_particle.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -63,6 +64,14 @@ void effects_update(uint32_t tick, unsigned int scene_id, bool log);
  * @return Number of particles written to out, at most max
  */
 int effects_build(float time, fx_particle *out, int max);
+
+/**
+ * @brief The lights of the bursts: a flash at a hit, a glow that dies down after an explosion.
+ * @details Lights belong to bursts, so a rollback neither repeats nor loses them (see above).
+ * @param time Display time in ticks, as for effects_build()
+ * @return Number of lights written to out, at most max: the strongest ones if there are more
+ */
+int effects_build_lights(float time, video_light *out, int max);
 
 /** @brief Number of bursts that are still drawn at their event's tick, for tests. */
 int effects_active_bursts(void);

@@ -1,12 +1,14 @@
 # Scene tour test for the renderers. Invoked by CTest through RecTests.cmake:
 #   cmake -DOPENOMF=<exe> -DIMGDIFF=<exe> -DRESOURCE_DIR=<dir> -DWORK_DIR=<dir> -DHD_PACK=<dir> -DHD_GOLDEN_DIR=<dir>
-#         -DWIDE_GOLDEN_DIR=<dir> [-DMESA_DIR=<dir>] -P RunSceneTour.cmake
-# Shows every scene (--scene-tour) on Mesa llvmpipe three times and captures each one:
+#         -DWIDE_GOLDEN_DIR=<dir> [-DLIGHT_GOLDEN_DIR=<dir>] [-DMESA_DIR=<dir>] -P RunSceneTour.cmake
+# Shows every scene (--scene-tour) on Mesa llvmpipe four or five times and captures each one:
 #   1. OpenGL3 (Original)
 #   2. OpenGL3-HD without a pack (Original+): every capture must equal run 1 pixel for pixel
 #   3. OpenGL3-HD with HD_PACK (HD): every scene must render with HD art; captures are compared with HD_GOLDEN_DIR
 #   4. OpenGL3-HD without a pack, widescreen, in a 16:9 window: arenas wide, other scenes 4:3; compared with
 #      WIDE_GOLDEN_DIR
+#   5. With LIGHT_GOLDEN_DIR: HD with lighting, soft shadows and bloom. Only arenas are lit: the other scenes must
+#      equal run 3, the arenas are compared with LIGHT_GOLDEN_DIR (the Danger Room has no REC of its own)
 # Set OMF_UPDATE_GOLDENS=1 to (re)write the HD and widescreen golden images instead of comparing.
 
 foreach(_var OPENOMF IMGDIFF RESOURCE_DIR WORK_DIR HD_PACK HD_GOLDEN_DIR WIDE_GOLDEN_DIR)
@@ -37,11 +39,15 @@ set(ENV{LIBGL_ALWAYS_SOFTWARE} "1")
 function(run_tour name)
     set(_dir "${WORK_DIR}/${name}")
     file(MAKE_DIRECTORY "${_dir}/state" "${_dir}/config" "${_dir}/shots")
+    set(_fx_args --particles=off --shake=classic)
+    if(NOT "${ARGN}" MATCHES "--lighting")
+        list(APPEND _fx_args --lighting=off --shadows=classic --bloom=off)
+    endif()
     set(ENV{OPENOMF_STATE_PATH} "${_dir}/state")
     set(ENV{OPENOMF_CONFIG_PATH} "${_dir}/config")
     execute_process(
         COMMAND "${_exe}" --force-audio-backend=NULL --log-level=INFO --warp --seed=1 --scene-tour=${_tour_ticks}
-                --screenshot-dir "${_dir}/shots" --particles=off --shake=classic ${ARGN}
+                --screenshot-dir "${_dir}/shots" ${_fx_args} ${ARGN}
         WORKING_DIRECTORY "${WORK_DIR}"
         RESULT_VARIABLE _result
         OUTPUT_VARIABLE _output
@@ -71,6 +77,9 @@ run_tour(original --force-renderer=OpenGL3)
 run_tour(original_plus --force-renderer=OpenGL3-HD "--hd-pack=${WORK_DIR}/no-pack")
 run_tour(hd --force-renderer=OpenGL3-HD "--hd-pack=${HD_PACK}")
 run_tour(wide --force-renderer=OpenGL3-HD "--hd-pack=${WORK_DIR}/no-pack" --widescreen --window=640x360)
+if(DEFINED LIGHT_GOLDEN_DIR)
+    run_tour(lit --force-renderer=OpenGL3-HD "--hd-pack=${HD_PACK}" --lighting=on --shadows=soft --bloom=low)
+endif()
 
 set(_failures "")
 file(GLOB _shots RELATIVE "${WORK_DIR}/original/shots" "${WORK_DIR}/original/shots/*.png")
@@ -127,6 +136,33 @@ if(NOT wide_log MATCHES "widescreen view, [0-9]+ units beside the playfield")
     string(APPEND _failures "  Widescreen: no arena was shown wide\n")
 endif()
 compare_with_goldens(wide Widescreen "${WIDE_GOLDEN_DIR}")
+
+# Lighting: arenas (scenes 12 to 16) are lit, everything else is drawn as without it
+if(DEFINED LIGHT_GOLDEN_DIR)
+    set(_all_shots ${_shots})
+    set(_shots "")
+    foreach(_name ${_all_shots})
+        if(_name MATCHES "-scene1[2-6]\\.png$")
+            list(APPEND _shots "${_name}")
+        else()
+            execute_process(
+                COMMAND "${IMGDIFF}" "${WORK_DIR}/hd/shots/${_name}" "${WORK_DIR}/lit/shots/${_name}"
+                        "${WORK_DIR}/lit/shots/diff-${_name}"
+                RESULT_VARIABLE _diff_result
+                OUTPUT_VARIABLE _diff_output
+                ERROR_VARIABLE _diff_output)
+            if(NOT _diff_result EQUAL 0)
+                string(APPEND _failures "  Lighting outside an arena ${_name}: ${_diff_output}")
+            endif()
+        endif()
+    endforeach()
+    list(LENGTH _shots _lit_count)
+    if(NOT _lit_count EQUAL 5)
+        string(APPEND _failures "  Lighting: ${_lit_count} arena scenes instead of 5 (${_shots})\n")
+    endif()
+    compare_with_goldens(lit Lighting "${LIGHT_GOLDEN_DIR}")
+    set(_shots ${_all_shots})
+endif()
 
 if(NOT _failures STREQUAL "")
     message(FATAL_ERROR "Scene tour differences:\n${_failures}Captures are in ${WORK_DIR}")

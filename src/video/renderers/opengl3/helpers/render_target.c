@@ -25,6 +25,10 @@ void render_target_activate(const render_target *target) {
     bindings_bind_fbo(target->fbo_id);
 }
 
+void render_target_bind(const render_target *target) {
+    bindings_bind_tex(target->tex_unit, target->texture_id);
+}
+
 void render_target_deactivate(void) {
     bindings_bind_fbo(0);
 }

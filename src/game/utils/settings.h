@@ -59,6 +59,9 @@ typedef struct {
     int interpolation; // OpenGL3-HD: draw objects between the last two ticks (smooth motion)
     int particles;     // OpenGL3-HD: 0 off, 1 particles over the classic effects, 2 particles replace them
     int screen_shake;  // OpenGL3-HD: screen_shake_mode (0 classic, 1 smooth, 2 reduced, 3 off)
+    int lighting;      // OpenGL3-HD: arena light and the light of effects (0 off, 1 on)
+    int shadows;       // OpenGL3-HD: hd_shadows (0 classic, 1 soft)
+    int bloom;         // OpenGL3-HD: hd_bloom (0 off, 1 low, 2 high)
 } settings_video;
 
 typedef struct {

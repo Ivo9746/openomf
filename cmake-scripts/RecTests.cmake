@@ -77,10 +77,15 @@ if(USE_LIBPNG AND USE_CONFUSE)
     set_tests_properties("hdtool.placeholder" PROPERTIES FIXTURES_SETUP hdtool_pack)
     set_tests_properties("hdtool.validate" PROPERTIES FIXTURES_REQUIRED hdtool_pack)
 
-    # A compiled pack of every game file at 2x for the HD renderer tests (docs/hd-remaster/14-phase4-results.md).
-    add_test(NAME "hdtool.placeholder-2x" COMMAND hdtool placeholder "${_omf_resources}" "${_hd_out}/placeholder-2x" 2)
+    # A compiled pack of every game file at 2x for the HD renderer tests (docs/hd-remaster/14-phase4-results.md), with
+    # normal maps from the shape of the art for the lighting tests (docs/hd-remaster/19-phase8-results.md).
+    add_test(NAME "hdtool.placeholder-2x" COMMAND hdtool placeholder "${_omf_resources}" "${_hd_out}/placeholder-2x" 2
+                                                   --normals)
+    add_test(NAME "hdtool.validate-2x" COMMAND hdtool validate "${_omf_resources}" "${_hd_out}/placeholder-2x"
+                                                "${_hd_out}/placeholder-2x-report.txt")
     add_test(NAME "hdtool.pack-all" COMMAND hdtool pack "${_omf_resources}" "${_hd_out}/placeholder-2x" "${_hd_out}/atlas-2x")
     set_tests_properties("hdtool.placeholder-2x" PROPERTIES LABELS "hd" TIMEOUT 900 FIXTURES_SETUP hd_art_2x)
+    set_tests_properties("hdtool.validate-2x" PROPERTIES LABELS "hd" TIMEOUT 900 FIXTURES_REQUIRED hd_art_2x)
     set_tests_properties("hdtool.pack-all" PROPERTIES LABELS "hd" TIMEOUT 900 FIXTURES_REQUIRED hd_art_2x
                                                      FIXTURES_SETUP hd_pack_2x)
 endif()
@@ -373,10 +378,66 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
                 "-DHD_PACK=${CMAKE_BINARY_DIR}/hd-$<CONFIG>/atlas-2x"
                 "-DHD_GOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-hd/tour"
                 "-DWIDE_GOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-wide/tour"
+                "-DLIGHT_GOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-light/tour"
                 "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
                 -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunSceneTour.cmake")
         set_tests_properties("tour.scenes" PROPERTIES LABELS "shot;hd" TIMEOUT 900 FIXTURES_REQUIRED hd_pack_2x)
+
+        # Lighting, soft shadows and bloom (docs/hd-remaster/19-phase8-results.md): the placeholder pack with its normal
+        # maps, particles and everything on, one REC per arena that has one, captured halfway between two ticks
+        # around hits, hazards and a destruction. The trace stays the same.
+        set(_light_recs
+            "AIR-HIT 126 149 372 378"                  # Stadium: hits, a landing
+            "PYROS_DESTRUCT 105 113 139 240"           # Stadium: defeat, scrap, destruction
+            "POWERPLANT-WALL-SPLAT 127 135 348 352"    # Power Plant: wall slams, flickering blue light
+            "OWN_GOAL 364 728 1092 1412"               # Fire Pit: warm light from below, fireball
+            "THROW_INTERRUPT 149 298 447 578")         # Desert: low sun
+        foreach(_entry ${_light_recs})
+            string(REPLACE " " ";" _parts "${_entry}")
+            list(POP_FRONT _parts _name)
+            add_test(NAME "shot-light.${_name}"
+                COMMAND ${CMAKE_COMMAND}
+                    "-DOPENOMF=$<TARGET_FILE:openomf>"
+                    "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                    "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                    "-DREC=${CMAKE_SOURCE_DIR}/rectests/${_name}.REC"
+                    "-DTICKS=${_parts}"
+                    "-DGOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-light/${_name}"
+                    "-DTRACE_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_name}.trace"
+                    "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-light.${_name}"
+                    "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                    "-DRENDERER=OpenGL3-HD"
+                    "-DGAME_ARGS=--hd-pack=${CMAKE_BINARY_DIR}/hd-$<CONFIG>/atlas-2x$<SEMICOLON>--screenshot-alpha=0.5$<SEMICOLON>--particles=on$<SEMICOLON>--shake=smooth$<SEMICOLON>--lighting=on$<SEMICOLON>--shadows=soft$<SEMICOLON>--bloom=low"
+                    -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
+            set_tests_properties("shot-light.${_name}" PROPERTIES LABELS "shot;hd;light" TIMEOUT 600
+                                                              FIXTURES_REQUIRED hd_pack_2x)
+        endforeach()
+    endif()
+
+    # Each switch of lighting, shadows and bloom on its own changes the picture: Original+ with the HD effects of
+    # shot-fx.AIR-HIT and one more switch on must differ from those images somewhere.
+    foreach(_switch "lighting=on" "shadows=soft" "bloom=high")
+        string(REGEX REPLACE "=.*" "" _switch_name "${_switch}")
+        set(_switch_work "${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-light-${_switch_name}.AIR-HIT")
+        add_test(NAME "shot-light-${_switch_name}.AIR-HIT"
+            COMMAND ${CMAKE_COMMAND}
+                "-DOPENOMF=$<TARGET_FILE:openomf>"
+                "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                "-DREC=${CMAKE_SOURCE_DIR}/rectests/AIR-HIT.REC"
+                "-DTICKS=126;149;372;378"
+                "-DGOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-light/AIR-HIT-${_switch_name}"
+                "-DDIFFERENT_FROM=${CMAKE_SOURCE_DIR}/rectests/screenshots-fx/AIR-HIT"
+                "-DTRACE_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/AIR-HIT.trace"
+                "-DWORK_DIR=${_switch_work}"
+                "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                "-DRENDERER=OpenGL3-HD"
+                "-DGAME_ARGS=--hd-pack=${_switch_work}/no-pack$<SEMICOLON>--screenshot-alpha=0.5$<SEMICOLON>--particles=on$<SEMICOLON>--shake=smooth$<SEMICOLON>--${_switch}"
+                -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
+        set_tests_properties("shot-light-${_switch_name}.AIR-HIT" PROPERTIES LABELS "shot;light" TIMEOUT 300)
+    endforeach()
+    if(TARGET hdtool)
     endif()
     list(LENGTH _shot_recs _shot_count)
-    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+, widescreen and interpolation tests), and 5 HD effects tests are enabled")
+    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+, widescreen and interpolation tests), 5 HD effects tests and 8 lighting tests are enabled")
 endif()

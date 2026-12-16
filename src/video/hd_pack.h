@@ -4,8 +4,10 @@
  *
  * A compiled pack is a folder with `atlas.tsv` and, per game file, `<FILE>.ktx2` (premultiplied RGBA8 texture
  * array) and optionally `<FILE>.mask.ktx2` (colormask array with the same layout). See
- * docs/hd-remaster/13-phase3-results.md. Frames are found by the fingerprint of their original image, so the
- * renderer needs nothing but the surface it is asked to draw. Nothing here touches the simulation.
+ * docs/hd-remaster/13-phase3-results.md. Optional `<FILE>.normal.ktx2` (normal map: R, G = x, y of the surface
+ * normal, 128 = flat; y points up) and `<FILE>.emissive.ktx2` (R = how much the art glows by itself) have the same
+ * layout too (docs/hd-remaster/19-phase8-results.md). Frames are found by the fingerprint of their original image, so
+ * the renderer needs nothing but the surface it is asked to draw. Nothing here touches the simulation.
  */
 
 #ifndef HD_PACK_H
@@ -66,6 +68,31 @@ hd_particles hd_pack_configured_particles(void);
 void hd_pack_configure_screen_shake(int mode);
 int hd_pack_configured_screen_shake(void);
 
+/** @brief OpenGL3-HD: arena light and the light of effects (game/presentation/lighting.h). */
+void hd_pack_configure_lighting(bool lighting);
+bool hd_pack_configured_lighting(void);
+
+/** @brief OpenGL3-HD shadows: the original flat ones, or soft contact shadows instead. */
+typedef enum hd_shadows
+{
+    HD_SHADOWS_CLASSIC = 0,
+    HD_SHADOWS_SOFT,
+    HD_SHADOWS_COUNT
+} hd_shadows;
+void hd_pack_configure_shadows(hd_shadows shadows);
+hd_shadows hd_pack_configured_shadows(void);
+
+/** @brief OpenGL3-HD glow around bright light. */
+typedef enum hd_bloom
+{
+    HD_BLOOM_OFF = 0,
+    HD_BLOOM_LOW,
+    HD_BLOOM_HIGH,
+    HD_BLOOM_COUNT
+} hd_bloom;
+void hd_pack_configure_bloom(hd_bloom bloom);
+hd_bloom hd_pack_configured_bloom(void);
+
 /**
  * @brief Open a compiled pack: read and check atlas.tsv. Texture arrays are read later, on demand.
  * @return The pack, or NULL (logged) when the folder has no valid atlas.tsv.
@@ -94,6 +121,21 @@ bool hd_pack_file_has_mask(const hd_pack *pack, int file);
  * @param data Output: size * size * 4 * layers bytes, layer after layer. Free with omf_free().
  */
 bool hd_pack_read_array(const hd_pack *pack, int file, bool mask, int *size, int *layers, uint8_t **data);
+
+/** @brief The texture arrays a game file can have in a pack. */
+typedef enum hd_pack_array
+{
+    HD_PACK_ARRAY_ALBEDO = 0,
+    HD_PACK_ARRAY_MASK,
+    HD_PACK_ARRAY_NORMAL,
+    HD_PACK_ARRAY_EMISSIVE,
+} hd_pack_array;
+
+/** @brief Whether the pack folder has this array of a file (normal and emissive arrays are optional). */
+bool hd_pack_has_array(const hd_pack *pack, int file, hd_pack_array kind);
+
+/** @brief Read one texture array of the pack, as hd_pack_read_array(). */
+bool hd_pack_read_array_of(const hd_pack *pack, int file, hd_pack_array kind, int *size, int *layers, uint8_t **data);
 
 /**
  * @brief Check a KTX2 file image in memory: RGBA8 (vkFormat 37 or 43), 2D, one face, one mip level, no

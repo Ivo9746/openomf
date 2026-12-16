@@ -3,7 +3,7 @@
  *
  *   hdtool inventory   <resource dir> <out.tsv>
  *   hdtool export      <resource dir> <out dir>
- *   hdtool placeholder <resource dir> <pack dir> [scale]
+ *   hdtool placeholder <resource dir> <pack dir> [scale] [--normals]
  *   hdtool validate    <resource dir> <pack dir> [report.txt]
  *   hdtool check-keys  <resource dir>
  *   hdtool pack        <resource dir> <pack dir> <out dir> [file...]   (file: e.g. FIGHTR0 or ARENA0.BK; none: all)
@@ -26,6 +26,7 @@
 #include "utils/scale2x.h"
 #include "utils/str.h"
 #include <confuse.h>
+#include <math.h>
 #include <png.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -353,7 +354,71 @@ static void art_base(const hd_frame *f, const hd_frame *first, char *out, size_t
     }
 }
 
-static int cmd_placeholder(const hd_inventory *inv, const char *pack_dir, int scale) {
+// Box blur of a w x h float image with radius r, in place (tmp: w * h floats).
+static void box_blur(float *img, float *tmp, int w, int h, int r) {
+    for(int y = 0; y < h; y++) {
+        for(int x = 0; x < w; x++) {
+            float sum = 0.0f;
+            for(int k = -r; k <= r; k++) {
+                const int xx = x + k < 0 ? 0 : (x + k >= w ? w - 1 : x + k);
+                sum += img[y * w + xx];
+            }
+            tmp[y * w + x] = sum / (float)(2 * r + 1);
+        }
+    }
+    for(int y = 0; y < h; y++) {
+        for(int x = 0; x < w; x++) {
+            float sum = 0.0f;
+            for(int k = -r; k <= r; k++) {
+                const int yy = y + k < 0 ? 0 : (y + k >= h ? h - 1 : y + k);
+                sum += tmp[yy * w + x];
+            }
+            img[y * w + x] = sum / (float)(2 * r + 1);
+        }
+    }
+}
+
+// Normal map from the shape of the art: its outline rounded off like a pillow, with a little relief from its
+// brightness. RGB = normal (0.5 = 0; green points up), alpha = the art's alpha.
+static void placeholder_normals(const uint8_t *art, int w, int h, int scale, uint8_t *out) {
+    float *height = malloc(sizeof(float) * (size_t)w * (size_t)h);
+    float *tmp = malloc(sizeof(float) * (size_t)w * (size_t)h);
+    for(int p = 0; p < w * h; p++) {
+        height[p] = art[p * 4 + 3] / 255.0f;
+    }
+    box_blur(height, tmp, w, h, 2 * scale);
+    box_blur(height, tmp, w, h, 2 * scale);
+    const float relief = 0.12f;
+    const float depth = 3.0f * (float)scale; // how high the pillow is, in art pixels
+    for(int y = 0; y < h; y++) {
+        for(int x = 0; x < w; x++) {
+            const int p = y * w + x;
+            const int xl = x > 0 ? p - 1 : p, xr = x < w - 1 ? p + 1 : p;
+            const int yu = y > 0 ? p - w : p, yd = y < h - 1 ? p + w : p;
+            float hx = (height[xr] - height[xl]) * depth;
+            float hy = (height[yd] - height[yu]) * depth;
+            const uint8_t *right = &art[xr * 4], *left = &art[xl * 4], *below = &art[yd * 4], *above = &art[yu * 4];
+            hx += relief * (float)((right[0] + right[1] + right[2]) - (left[0] + left[1] + left[2])) / 765.0f *
+                  (float)scale;
+            hy += relief * (float)((below[0] + below[1] + below[2]) - (above[0] + above[1] + above[2])) / 765.0f *
+                  (float)scale;
+            // Surface z = height: normal (-dz/dx, -dz/dy_up, 1), image rows count down
+            float nx = -hx, ny = hy, nz = 1.0f;
+            const float len = sqrtf(nx * nx + ny * ny + nz * nz);
+            nx /= len;
+            ny /= len;
+            nz /= len;
+            out[p * 4 + 0] = (uint8_t)(nx * 127.5f + 128.0f > 255.0f ? 255 : nx * 127.5f + 128.0f);
+            out[p * 4 + 1] = (uint8_t)(ny * 127.5f + 128.0f > 255.0f ? 255 : ny * 127.5f + 128.0f);
+            out[p * 4 + 2] = (uint8_t)(nz * 127.5f + 128.0f > 255.0f ? 255 : nz * 127.5f + 128.0f);
+            out[p * 4 + 3] = art[p * 4 + 3];
+        }
+    }
+    free(tmp);
+    free(height);
+}
+
+static int cmd_placeholder(const hd_inventory *inv, const char *pack_dir, int scale, bool normals) {
     make_dirs(pack_dir);
     char file[1024];
     path_printf(file, sizeof(file), "%s/pack.ini", pack_dir);
@@ -391,6 +456,13 @@ static int cmd_placeholder(const hd_inventory *inv, const char *pack_dir, int sc
         art_base(f, f, base, sizeof(base), pack_dir);
         path_printf(file, sizeof(file), "%s.png", base);
         bool ok = write_rgba(file, w, h, rgba);
+        if(ok && normals) {
+            uint8_t *n = malloc((size_t)w * (size_t)h * 4);
+            placeholder_normals(rgba, w, h, scale, n);
+            path_printf(file, sizeof(file), "%s.normal.png", base);
+            ok = write_rgba(file, w, h, n);
+            free(n);
+        }
         if(ok && image_has_colormask(inv, f)) {
             for(int p = 0; p < w * h; p++) {
                 mask_color(cur[p], &rgba[(size_t)p * 4]);
@@ -406,7 +478,8 @@ static int cmd_placeholder(const hd_inventory *inv, const char *pack_dir, int sc
         }
         written++;
     }
-    printf("hdtool: wrote %d placeholder images at %dx for %d frames to %s\n", written, scale, inv->count, pack_dir);
+    printf("hdtool: wrote %d placeholder images at %dx%s for %d frames to %s\n", written, scale,
+           normals ? " with normal maps" : "", inv->count, pack_dir);
     return 0;
 }
 
@@ -654,6 +727,16 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
             path_printf(used_name, sizeof(used_name), "%s.mask.png", rel);
             name_set_add(&used, used_name); // belongs to this frame, also if the art itself has a problem
         }
+        static const char *const map_suffix[2] = {"normal", "emissive"};
+        bool has_map[2];
+        for(int m = 0; m < 2; m++) {
+            path_printf(file, sizeof(file), "%s.%s.png", base, map_suffix[m]);
+            has_map[m] = file_exists(file);
+            if(has_map[m]) {
+                path_printf(used_name, sizeof(used_name), "%s.%s.png", rel, map_suffix[m]);
+                name_set_add(&used, used_name);
+            }
+        }
         frame_settings fs = pack;
         path_printf(file, sizeof(file), "%s.ini", base);
         if(file_exists(file)) {
@@ -712,6 +795,23 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
             say(&r, "  error: %s.mask.png is missing (the image is drawn with pilot colours)\n", rel);
             r.errors++;
         }
+        for(int m = 0; m < 2; m++) {
+            if(!has_map[m]) {
+                continue;
+            }
+            path_printf(file, sizeof(file), "%s.%s.png", base, map_suffix[m]);
+            int mw = 0, mh = 0;
+            uint8_t *map = read_rgba(file, &mw, &mh);
+            if(map == NULL || mw != aw || mh != ah) {
+                say(&r, "  error: %s.%s.png cannot be read or differs in size from the art\n", rel, map_suffix[m]);
+                r.errors++;
+            } else {
+                cost->mask_texels += (double)mw * mh;
+                cost->rgba_bytes += (double)mw * mh * 4.0;
+                cost->bc7_bytes += bc7_size(mw, mh);
+            }
+            free(map);
+        }
     }
 
     qsort(used.names, (size_t)used.count, sizeof(char *), compare_strings);
@@ -738,7 +838,8 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
         }
     }
     free(stamp);
-    say(&r, "\nCoverage and texture budget per file, as loaded on its own (art and colormasks at the pack's\n"
+    say(&r, "\nCoverage and texture budget per file, as loaded on its own (art, colormasks and lighting maps at the "
+            "pack's\n"
             "resolution; BC7 = 1 byte per texel in 4x4 blocks; images shared between files count in each):\n");
     say(&r, "%-10s %7s %7s %7s %9s %12s %11s %11s %11s\n", "file", "frames", "images", "covered", "coverage",
         "orig texels", "art Mtex", "RGBA8 MB", "BC7 MB");
@@ -783,7 +884,12 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
 
 // ---------------------------------------------------------------------------------------------------------------
 // pack: per game file, all art in one KTX2 texture array (RGBA8 sRGB, premultiplied alpha), the colormasks in a
-// second one with the same layout, and an index that says where each frame is.
+// second one with the same layout, and an index that says where each frame is. Normal and emissive maps
+// (docs/hd-remaster/19-phase8-results.md) get arrays of their own with the same layout too, linear and
+// premultiplied by the art's alpha like the art; images without one are transparent there.
+
+#define PACK_KINDS 4
+static const char *const pack_kind_suffix[PACK_KINDS] = {"", ".mask", ".normal", ".emissive"};
 
 #define PACK_PAGE_SIZE 4096 // largest page; smaller files get the smallest power of two (from 256) that holds them
 #define PACK_GUTTER 2 // transparent texels around each image, so filtering never picks up a neighbour
@@ -794,6 +900,7 @@ typedef struct pack_image {
     int w, h;
     int page, x, y;
     bool mask;
+    bool has[PACK_KINDS]; // art, colormask, normal map, emissive map
 } pack_image;
 
 static void put_u32(FILE *out, uint32_t v) {
@@ -806,9 +913,9 @@ static void put_u64(FILE *out, uint64_t v) {
     put_u32(out, (uint32_t)(v >> 32));
 }
 
-// KTX 2.0, one mip level, `layers` array layers of `size` x `size` RGBA8 sRGB texels (vkFormat 43),
+// KTX 2.0, one mip level, `layers` array layers of `size` x `size` RGBA8 texels: sRGB (vkFormat 43) or linear (37),
 // data descriptor flags premultiplied alpha. No supercompression, no key/value data.
-static bool write_ktx2(const char *file, int size, int layers, uint8_t *const *pages) {
+static bool write_ktx2(const char *file, int size, int layers, uint8_t *const *pages, bool srgb) {
     make_parent_dirs(file);
     FILE *out = fopen(file, "wb");
     if(out == NULL) {
@@ -822,15 +929,15 @@ static bool write_ktx2(const char *file, int size, int layers, uint8_t *const *p
     const uint64_t layer_bytes = (uint64_t)size * (uint64_t)size * 4;
     const uint64_t level_bytes = layer_bytes * (uint64_t)layers;
     fwrite(id, 1, sizeof(id), out);
-    put_u32(out, 43); // VK_FORMAT_R8G8B8A8_SRGB
-    put_u32(out, 1);  // typeSize
+    put_u32(out, srgb ? 43 : 37); // VK_FORMAT_R8G8B8A8_SRGB or _UNORM
+    put_u32(out, 1);              // typeSize
     put_u32(out, (uint32_t)size);
     put_u32(out, (uint32_t)size);
-    put_u32(out, 0);               // pixelDepth
+    put_u32(out, 0);                // pixelDepth
     put_u32(out, (uint32_t)layers); // layerCount: a texture array, also with one page
-    put_u32(out, 1);               // faceCount
-    put_u32(out, 1);               // levelCount
-    put_u32(out, 0);               // supercompressionScheme
+    put_u32(out, 1);                // faceCount
+    put_u32(out, 1);                // levelCount
+    put_u32(out, 0);                // supercompressionScheme
     put_u32(out, dfd_offset);
     put_u32(out, dfd_size);
     put_u32(out, 0); // kvdByteOffset
@@ -842,11 +949,11 @@ static bool write_ktx2(const char *file, int size, int layers, uint8_t *const *p
     put_u64(out, level_bytes);
     // Data format descriptor: one basic block
     put_u32(out, dfd_size);
-    put_u32(out, 0);                         // vendor 0 (Khronos), descriptor type 0 (basic)
-    put_u32(out, 2 | (dfd_block << 16));     // version 2, block size
-    put_u32(out, 1 | (1 << 8) | (2 << 16) | (1u << 24)); // RGBSDA, BT.709, sRGB, premultiplied alpha
-    put_u32(out, 0);                         // texel block 1x1x1x1
-    put_u32(out, 4);                         // 4 bytes per texel, one plane
+    put_u32(out, 0);                                                    // vendor 0 (Khronos), descriptor type 0 (basic)
+    put_u32(out, 2 | (dfd_block << 16));                                // version 2, block size
+    put_u32(out, 1 | (1 << 8) | ((srgb ? 2u : 1u) << 16) | (1u << 24)); // RGBSDA, BT.709, sRGB/linear, premultiplied
+    put_u32(out, 0);                                                    // texel block 1x1x1x1
+    put_u32(out, 4);                                                    // 4 bytes per texel, one plane
     put_u32(out, 0);
     static const uint8_t channels[4] = {0, 1, 2, 15 | 0x10}; // R, G, B, A (alpha is linear)
     for(int c = 0; c < 4; c++) {
@@ -909,8 +1016,12 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
         img->w = (int)probe.width;
         img->h = (int)probe.height;
         png_image_free(&probe);
-        path_printf(file, sizeof(file), "%s/%s.mask.png", pack_dir, img->rel);
-        img->mask = file_exists(file);
+        img->has[0] = true;
+        for(int kind = 1; kind < PACK_KINDS; kind++) {
+            path_printf(file, sizeof(file), "%s/%s%s.png", pack_dir, img->rel, pack_kind_suffix[kind]);
+            img->has[kind] = file_exists(file);
+        }
+        img->mask = img->has[1];
         if(img->w + 2 * PACK_GUTTER > PACK_PAGE_SIZE || img->h + 2 * PACK_GUTTER > PACK_PAGE_SIZE) {
             fprintf(stderr, "hdtool: %s is %dx%d, larger than an atlas page\n", f->path, img->w, img->h);
             free(images);
@@ -928,7 +1039,7 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
     qsort(images, (size_t)count, sizeof(pack_image), compare_by_height);
     int page_size = 256;
     int pages = 0;
-    bool any_mask = false;
+    bool any_kind[PACK_KINDS] = {true, false, false, false};
     for(;; page_size *= 2) {
         int page = 0, x = 0, y = 0, shelf = 0;
         bool fits = true;
@@ -951,7 +1062,9 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
             img->y = y + PACK_GUTTER;
             x += w;
             shelf = h > shelf ? h : shelf;
-            any_mask = any_mask || img->mask;
+            for(int kind = 1; kind < PACK_KINDS; kind++) {
+                any_kind[kind] = any_kind[kind] || img->has[kind];
+            }
         }
         pages = page + 1;
         if((fits && pages == 1) || page_size == PACK_PAGE_SIZE) {
@@ -960,7 +1073,10 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
     }
     const size_t page_bytes = (size_t)page_size * (size_t)page_size * 4;
 
-    for(int kind = 0; kind < (any_mask ? 2 : 1); kind++) {
+    for(int kind = 0; kind < PACK_KINDS; kind++) {
+        if(!any_kind[kind]) {
+            continue;
+        }
         uint8_t **data = calloc((size_t)pages, sizeof(uint8_t *));
         bool ok = true;
         for(int p = 0; p < pages && ok; p++) {
@@ -969,10 +1085,10 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
         }
         for(int k = 0; k < count && ok; k++) {
             const pack_image *img = &images[k];
-            if(kind == 1 && !img->mask) {
+            if(!img->has[kind]) {
                 continue;
             }
-            path_printf(file, sizeof(file), "%s/%s%s.png", pack_dir, img->rel, kind == 1 ? ".mask" : "");
+            path_printf(file, sizeof(file), "%s/%s%s.png", pack_dir, img->rel, pack_kind_suffix[kind]);
             int w = 0, h = 0;
             uint8_t *rgba = read_rgba(file, &w, &h);
             if(rgba == NULL || w != img->w || h != img->h) {
@@ -995,8 +1111,8 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
             free(rgba);
         }
         if(ok) {
-            path_printf(file, sizeof(file), "%s/%s%s.ktx2", out_dir, file_stem, kind == 1 ? ".mask" : "");
-            ok = write_ktx2(file, page_size, pages, data);
+            path_printf(file, sizeof(file), "%s/%s%s.ktx2", out_dir, file_stem, pack_kind_suffix[kind]);
+            ok = write_ktx2(file, page_size, pages, data, kind < 2);
             *bytes += (double)page_bytes * pages;
         }
         for(int p = 0; p < pages; p++) {
@@ -1024,8 +1140,9 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
             }
         }
     }
-    printf("hdtool: %s: %d images on %d page(s) of %dx%d%s\n", file_stem, count, pages, page_size, page_size,
-           any_mask ? ", with colormask" : "");
+    printf("hdtool: %s: %d images on %d page(s) of %dx%d%s%s%s\n", file_stem, count, pages, page_size, page_size,
+           any_kind[1] ? ", with colormask" : "", any_kind[2] ? ", normal map" : "",
+           any_kind[3] ? ", emissive map" : "");
     free(images);
     return 0;
 }
@@ -1205,7 +1322,7 @@ static int usage(void) {
     fprintf(stderr, "usage:\n"
                     "  hdtool inventory   <resource dir> <out.tsv>\n"
                     "  hdtool export      <resource dir> <out dir>\n"
-                    "  hdtool placeholder <resource dir> <pack dir> [scale: 2, 4 or 8; default 4]\n"
+                    "  hdtool placeholder <resource dir> <pack dir> [scale: 2, 4 or 8; default 4] [--normals]\n"
                     "  hdtool validate    <resource dir> <pack dir> [report.txt]\n"
                     "  hdtool check-keys  <resource dir>\n"
                     "  hdtool pack        <resource dir> <pack dir> <out dir> [file...]\n");
@@ -1227,9 +1344,12 @@ int main(int argc, char *argv[]) {
         ret = cmd_inventory(&inv, argv[3]);
     } else if(strcmp(cmd, "export") == 0 && argc == 4) {
         ret = cmd_export(&inv, argv[3]);
-    } else if(strcmp(cmd, "placeholder") == 0 && (argc == 4 || argc == 5)) {
-        int scale = argc == 5 ? atoi(argv[4]) : 4;
-        ret = (scale == 2 || scale == 4 || scale == 8) ? cmd_placeholder(&inv, argv[3], scale) : usage();
+    } else if(strcmp(cmd, "placeholder") == 0 && argc >= 4 && argc <= 6) {
+        const bool normals = strcmp(argv[argc - 1], "--normals") == 0;
+        const int rest = argc - (normals ? 1 : 0);
+        int scale = rest == 5 ? atoi(argv[4]) : 4;
+        ret = (rest <= 5 && (scale == 2 || scale == 4 || scale == 8)) ? cmd_placeholder(&inv, argv[3], scale, normals)
+                                                                      : usage();
     } else if(strcmp(cmd, "pack") == 0 && argc >= 5) {
         ret = cmd_pack(&inv, argv[3], argv[4], argc - 5, argv + 5);
     } else if(strcmp(cmd, "check-keys") == 0 && argc == 3) {

@@ -85,6 +85,9 @@ const field f_video[] = {
     F_BOOL(settings_video, interpolation, 1),
     F_INT(settings_video, particles, 1),
     F_INT(settings_video, screen_shake, 1),
+    F_INT(settings_video, lighting, 1),
+    F_INT(settings_video, shadows, 1),
+    F_INT(settings_video, bloom, 1),
 };
 
 const field f_sound[] = {

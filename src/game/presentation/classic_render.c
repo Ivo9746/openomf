@@ -4,6 +4,7 @@
 #include "resources/af_move.h"
 #include "utils/miscmath.h"
 #include "video/enums.h"
+#include "video/hd_pack.h"
 #include "video/video.h"
 
 // Facing | Flip Flag | Result
@@ -72,8 +73,34 @@ void classic_render_object(const snap_object *obj) {
                     flip_mode, options);
 }
 
+// OpenGL3-HD soft shadows: a soft round shadow on the floor under the sprite, smaller and lighter the higher the
+// object is above the floor. Drawn where the classic shadow would be: after the bottom layer, before the HARs.
+#define SOFT_SHADOW_WIDTH 0.36f    // half width, as a part of the sprite's width
+#define SOFT_SHADOW_STRENGTH 0.55f // darkness right under an object on the floor
+#define SOFT_SHADOW_HEIGHT 120.0f  // units above the floor where the shadow is smallest and lightest
+
+static void soft_shadow(const snap_object *obj) {
+    const float w = (float)obj->surface->render_w * obj->x_percent;
+    float left = fixedpt_tofloat(obj->pos.x);
+    if(effective_flip_mode(obj) & FLIP_HORIZONTAL) {
+        left += -((float)(obj->sprite_pos.x + obj->correction.x) * obj->x_percent) - w;
+    } else {
+        left += (float)(obj->sprite_pos.x + obj->correction.x) * obj->x_percent;
+    }
+    const float above = (float)ARENA_FLOOR - fixedpt_tofloat(obj->pos.y);
+    const float k = clampf(above / SOFT_SHADOW_HEIGHT, 0.0f, 1.0f);
+    const float half_w = w * SOFT_SHADOW_WIDTH * (1.0f - 0.35f * k);
+    const float strength = SOFT_SHADOW_STRENGTH * (1.0f - 0.6f * k) * (float)obj->opacity / 255.0f;
+    video_set_anchor((video_anchor)obj->anchor);
+    video_draw_soft_shadow(left + w * 0.5f, (float)ARENA_FLOOR, half_w, strength);
+}
+
 void classic_render_shadow(const snap_object *obj) {
     if(!obj->casts_shadow) {
+        return;
+    }
+    if(hd_pack_configured_shadows() == HD_SHADOWS_SOFT && video_hd_presentation() && video_has_lighting()) {
+        soft_shadow(obj);
         return;
     }
 

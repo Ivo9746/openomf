@@ -50,6 +50,9 @@ int main(int argc, char *argv[]) {
     init_flags.fps_limit = -1;
     init_flags.particles = -1;
     init_flags.screen_shake = -1;
+    init_flags.lighting = -1;
+    init_flags.shadows = -1;
+    init_flags.bloom = -1;
 
 #if defined(USE_ARGTABLE)
     struct arg_lit *help = arg_lit0("h", "help", "print this help and exit");
@@ -109,6 +112,11 @@ int main(int argc, char *argv[]) {
         arg_str0(NULL, "particles", "<off|on|replace>", "OpenGL3-HD: particles, whatever the setting says");
     struct arg_str *shake =
         arg_str0(NULL, "shake", "<classic|smooth|reduced|off>", "OpenGL3-HD: screen shake, whatever the setting says");
+    struct arg_str *lighting =
+        arg_str0(NULL, "lighting", "<off|on>", "OpenGL3-HD: arena light and the light of effects, over the setting");
+    struct arg_str *shadows =
+        arg_str0(NULL, "shadows", "<classic|soft>", "OpenGL3-HD: shadows, whatever the setting says");
+    struct arg_str *bloom = arg_str0(NULL, "bloom", "<off|low|high>", "OpenGL3-HD: glow, whatever the setting says");
     struct arg_file *effects_trace =
         arg_file0(NULL, "effects-trace", "<file>", "Log the effects started and cancelled (regression tests)");
     struct arg_int *rollback_test = arg_int0(NULL, "rollback-test", "<ticks>",
@@ -150,6 +158,9 @@ int main(int argc, char *argv[]) {
                         fps_limit,
                         particles,
                         shake,
+                        lighting,
+                        shadows,
+                        bloom,
                         effects_trace,
                         rollback_test,
                         end};
@@ -368,6 +379,42 @@ int main(int argc, char *argv[]) {
         }
         if(init_flags.screen_shake < 0) {
             fprintf(stderr, "--shake must be classic, smooth, reduced or off\n");
+            goto exit_0;
+        }
+    }
+    if(lighting->count > 0) {
+        const char *names[] = {"off", "on"};
+        for(int i = 0; i < 2; i++) {
+            if(strcmp(lighting->sval[0], names[i]) == 0) {
+                init_flags.lighting = i;
+            }
+        }
+        if(init_flags.lighting < 0) {
+            fprintf(stderr, "--lighting must be off or on\n");
+            goto exit_0;
+        }
+    }
+    if(shadows->count > 0) {
+        const char *names[] = {"classic", "soft"};
+        for(int i = 0; i < 2; i++) {
+            if(strcmp(shadows->sval[0], names[i]) == 0) {
+                init_flags.shadows = i;
+            }
+        }
+        if(init_flags.shadows < 0) {
+            fprintf(stderr, "--shadows must be classic or soft\n");
+            goto exit_0;
+        }
+    }
+    if(bloom->count > 0) {
+        const char *names[] = {"off", "low", "high"};
+        for(int i = 0; i < 3; i++) {
+            if(strcmp(bloom->sval[0], names[i]) == 0) {
+                init_flags.bloom = i;
+            }
+        }
+        if(init_flags.bloom < 0) {
+            fprintf(stderr, "--bloom must be off, low or high\n");
             goto exit_0;
         }
     }

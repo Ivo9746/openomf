@@ -18,7 +18,8 @@ First start
 The game starts with the OpenGL3-HD renderer in a window that fits your screen. If your graphics card cannot run it,
 the game uses the classic OpenGL3 renderer instead. Both need OpenGL 3.3.
 
-The HD options are in CONFIGURATION > HD OPTIONS: HD ART, WIDESCREEN, SMOOTH MOTION, PARTICLES and SCREEN SHAKE.
+The HD options are in CONFIGURATION > HD OPTIONS: HD ART, WIDESCREEN, SMOOTH MOTION, PARTICLES, SCREEN SHAKE,
+LIGHTING, SHADOWS and BLOOM.
 The renderer (API: OpenGL3-HD or the classic OpenGL3), the window size (RES) and FULLSCREEN are in
 CONFIGURATION > VIDEO OPTIONS.
 

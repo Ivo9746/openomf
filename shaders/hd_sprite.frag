@@ -2,6 +2,12 @@
 
 // HD renderer sprite pass. Writes premultiplied HD art, or a hole (alpha 0) where an original sprite is drawn, so
 // that hd_post.frag shows the classic pixel there. Dual-source blending: dst = color + dst * factor.
+//
+// Soft shadows (params.y & 16) are a dark round shape on the floor, drawn in the game's order: HARs drawn after
+// them cover them. Their strength is in hd.x.
+//
+// Material pass (pass_mode 1, with lighting): the same sprites again, into the material layer that hd_scene.frag
+// lights the picture with: R, G = surface normal (0.5 = flat), B = emissive, A = lit (0 for the HUD).
 
 in vec2 local;
 flat in vec4 dst;
@@ -16,6 +22,9 @@ uniform sampler2D palette;        // live palette (with flashes and fades)
 uniform sampler2D base_palette;   // palette without palette transforms
 uniform sampler2DArray hd_albedo; // premultiplied HD art
 uniform sampler2DArray hd_mask;   // colormask: R, G, B = primary, secondary, tertiary pilot colour
+uniform sampler2DArray hd_normal;  // normal map: R, G = x, y of the normal (0.5 = flat)
+uniform sampler2DArray hd_emissive; // emissive: R = how much the art glows by itself
+uniform int pass_mode;            // 0 = colour, 1 = material
 uniform float hd_page;            // width and height of a layer of the HD arrays
 uniform vec2 scale;               // framebuffer pixels per 320x200 unit
 uniform int origin_x;             // units left of the playfield in a widescreen view (0 at 4:3)
@@ -75,8 +84,65 @@ void draw_original() {
     if(original_index(texel) == params.z || noise(fb + 0.5) > pal.w / 255.0) {
         discard;
     }
-    color = vec4(0.0);
+    if(pass_mode == 1) {
+        color = vec4(0.5, 0.5, 0.0, (params.y & 8) != 0 ? 0.0 : 1.0);
+    } else {
+        color = vec4(0.0);
+    }
     factor = vec4(0.0);
+}
+
+vec3 hd_coord() {
+    vec2 uv = local;
+    if((params.y & 1) != 0) {
+        uv.x = 1.0 - uv.x;
+    }
+    if((params.y & 2) != 0) {
+        uv.y = 1.0 - uv.y;
+    }
+    return vec3((hd.xy + uv * hd.zw) / hd_page, float(params.x));
+}
+
+void draw_hd_material() {
+    vec3 coord = hd_coord();
+    float a = texture(hd_albedo, coord).a * (pal.w / 255.0);
+    if(a < 1.0 / 512.0) {
+        discard;
+    }
+    // Normal and emissive maps are premultiplied by their alpha like the art (filtering stays right at the edges);
+    // where an image has none, they are transparent: flat, no glow.
+    vec2 n = vec2(0.5);
+    if((params.y & 32) != 0) {
+        vec4 nm = texture(hd_normal, coord);
+        n = nm.a > 1.0 / 512.0 ? nm.rg / nm.a : vec2(0.5);
+        if((params.y & 1) != 0) {
+            n.x = 1.0 - n.x; // mirrored art: the normal points the other way
+        }
+        if((params.y & 2) != 0) {
+            n.y = 1.0 - n.y;
+        }
+    }
+    float e = 0.0;
+    if((params.y & 64) != 0) {
+        vec4 em = texture(hd_emissive, coord);
+        e = em.a > 1.0 / 512.0 ? em.r / em.a : 0.0;
+    }
+    float lit = (params.y & 8) != 0 ? 0.0 : 1.0;
+    color = vec4(n * a, e * a, lit * a);
+    factor = vec4(1.0 - a);
+}
+
+void draw_soft_shadow() {
+    if(pass_mode == 1) {
+        discard;
+    }
+    float d = length((local - 0.5) * 2.0);
+    float a = hd.x * (1.0 - smoothstep(0.25, 1.0, d));
+    if(a <= 0.0) {
+        discard;
+    }
+    color = vec4(0.0, 0.0, 0.0, a);
+    factor = vec4(1.0 - a);
 }
 
 void draw_hd() {
@@ -136,8 +202,14 @@ void draw_hd() {
 }
 
 void main() {
-    if(hd.z > 0.0) {
-        draw_hd();
+    if((params.y & 16) != 0) {
+        draw_soft_shadow();
+    } else if(hd.z > 0.0) {
+        if(pass_mode == 1) {
+            draw_hd_material();
+        } else {
+            draw_hd();
+        }
     } else {
         draw_original();
     }

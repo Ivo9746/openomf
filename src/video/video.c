@@ -341,6 +341,22 @@ void video_draw_particles(const video_particle *particles, int count) {
     }
 }
 
+bool video_has_lighting(void) {
+    return current_renderer.set_lighting != NULL && current_renderer.draw_soft_shadow != NULL;
+}
+
+void video_set_lighting(const video_lighting *lighting) {
+    if(current_renderer.set_lighting != NULL) {
+        current_renderer.set_lighting(current_renderer.ctx, lighting);
+    }
+}
+
+void video_draw_soft_shadow(float x, float y, float half_w, float strength) {
+    if(current_renderer.draw_soft_shadow != NULL) {
+        current_renderer.draw_soft_shadow(current_renderer.ctx, x, y, half_w, strength);
+    }
+}
+
 uint64_t video_last_present(void) {
     if(current_renderer.last_present != NULL) {
         return current_renderer.last_present(current_renderer.ctx);

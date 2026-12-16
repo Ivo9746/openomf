@@ -16,6 +16,12 @@
  *    is the Original image. Elsewhere the HD colour gets the change that framebuffer effects made to the classic
  *    pixel (classic versus plain).
  *
+ * With lighting or bloom (docs/hd-remaster/19-phase8-results.md) step 3 is hd_scene.frag instead: the same
+ * picture, lit by the arena light and point lights and with the normal and emissive maps of the "material" layer
+ * (the sprites drawn once more, see hd_sprite.frag), into a half-float image. hd_bloom_*.frag make the glow from the
+ * light brighter than white, and hd_final.frag adds it and rolls off what is brighter than the screen can show.
+ * Soft shadows are drawn into the HD layer in the game's order, like a sprite.
+ *
  * The simulation is never touched: HD art is looked up by the fingerprint of the original image being drawn.
  *
  * Widescreen (arenas only, FBUFOPT_WIDE): the view is 320 + 2E units wide, E units beside the playfield on each
@@ -48,6 +54,7 @@
 #include "video/vga_state.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -62,6 +69,18 @@
 #define TEX_UNIT_HD_ALBEDO 8
 #define TEX_UNIT_HD_MASK 9
 #define TEX_UNIT_FX 10
+#define TEX_UNIT_HD_NORMAL 11
+#define TEX_UNIT_HD_EMISSIVE 12
+#define TEX_UNIT_MATERIAL 13
+#define TEX_UNIT_SCENE 14
+#define TEX_UNIT_BLOOM 15 // all bloom levels: the one that is read is bound before each pass (16 units in all)
+#define BLOOM_LEVELS 5
+#define SOFT_SHADOW_FLATNESS 0.25f // half height of a soft shadow, as a part of its half width
+// params.y bits of an instance (besides the flip mode and has-colormask, see hd_sprite.frag)
+#define INSTANCE_HUD 8
+#define INSTANCE_SOFT_SHADOW 16
+#define INSTANCE_NORMAL 32
+#define INSTANCE_EMISSIVE 64
 #define NATIVE_W 320
 #define NATIVE_H 200
 
@@ -98,6 +117,8 @@ typedef struct draw_segment {
 typedef struct hd_texture {
     GLuint albedo;
     GLuint mask;
+    GLuint normal;   // 0: flat
+    GLuint emissive; // 0: none
     int size;
     int layers;
     uint64_t last_used;
@@ -136,6 +157,17 @@ typedef struct gl3_hd_context {
     int fx_count;
     bool fx_drawn; // the particle layer has something this frame
 
+    // Lighting and bloom: set by set_lighting() for one frame
+    video_lighting lighting;
+    bool lighting_set;
+    render_target *material_target;
+    render_target *scene_target;
+    int scene_w;
+    int scene_h;
+    render_target *bloom_targets[BLOOM_LEVELS];
+    int bloom_w[BLOOM_LEVELS];
+    int bloom_h[BLOOM_LEVELS];
+
     hd_pack *pack;
     hd_texture textures[HD_PACK_MAX_FILES];
     GLuint empty_array;
@@ -170,6 +202,10 @@ typedef struct gl3_hd_context {
     GLuint post_prog_id;
     GLuint debug_atlas_prog_id;
     GLuint fx_prog_id;
+    GLuint scene_prog_id;
+    GLuint bloom_down_prog_id;
+    GLuint bloom_up_prog_id;
+    GLuint final_prog_id;
 
     video_screenshot_signal screenshot_cb;
 
@@ -265,6 +301,12 @@ static void free_texture(hd_texture *t) {
     if(t->mask != 0) {
         glDeleteTextures(1, &t->mask);
     }
+    if(t->normal != 0) {
+        glDeleteTextures(1, &t->normal);
+    }
+    if(t->emissive != 0) {
+        glDeleteTextures(1, &t->emissive);
+    }
     memset(t, 0, sizeof(hd_texture));
 }
 
@@ -306,9 +348,27 @@ static bool use_texture(gl3_hd_context *ctx, int file) {
         t->mask = create_array(size, layers, data);
         omf_free(data);
     }
+    // Normal and emissive maps are optional: without them the art is flat and does not glow.
+    const hd_pack_array extra[2] = {HD_PACK_ARRAY_NORMAL, HD_PACK_ARRAY_EMISSIVE};
+    GLuint *extra_ids[2] = {&t->normal, &t->emissive};
+    for(int i = 0; i < 2; i++) {
+        int extra_size = 0, extra_layers = 0;
+        if(!hd_pack_has_array(ctx->pack, file, extra[i]) ||
+           !hd_pack_read_array_of(ctx->pack, file, extra[i], &extra_size, &extra_layers, &data)) {
+            continue;
+        }
+        if(extra_size != size || extra_layers != layers) {
+            log_error("HD pack: the %s array of %s has another layout than its art: not used",
+                      i == 0 ? "normal" : "emissive", hd_pack_file_stem(ctx->pack, file));
+        } else {
+            *extra_ids[i] = create_array(size, layers, data);
+        }
+        omf_free(data);
+    }
     t->last_used = ctx->frame;
-    log_info("HD pack: loaded %s (%d x %dx%d%s)", hd_pack_file_stem(ctx->pack, file), layers, size, size,
-             t->mask != 0 ? ", with colormask" : "");
+    log_info("HD pack: loaded %s (%d x %dx%d%s%s%s)", hd_pack_file_stem(ctx->pack, file), layers, size, size,
+             t->mask != 0 ? ", with colormask" : "", t->normal != 0 ? ", normal map" : "",
+             t->emissive != 0 ? ", emissive map" : "");
     return true;
 }
 
@@ -476,6 +536,9 @@ static void bind_program_uniforms(const gl3_hd_context *ctx) {
     bind_uniform_1i(ctx->sprite_prog_id, "base_palette", TEX_UNIT_BASE_PALETTE);
     bind_uniform_1i(ctx->sprite_prog_id, "hd_albedo", TEX_UNIT_HD_ALBEDO);
     bind_uniform_1i(ctx->sprite_prog_id, "hd_mask", TEX_UNIT_HD_MASK);
+    bind_uniform_1i(ctx->sprite_prog_id, "hd_normal", TEX_UNIT_HD_NORMAL);
+    bind_uniform_1i(ctx->sprite_prog_id, "hd_emissive", TEX_UNIT_HD_EMISSIVE);
+    bind_uniform_1i(ctx->sprite_prog_id, "pass_mode", 0);
 
     activate_program(ctx->post_prog_id);
     bind_uniform_4fv(ctx->post_prog_id, "projection", projection_matrix);
@@ -484,6 +547,25 @@ static void bind_program_uniforms(const gl3_hd_context *ctx) {
     bind_uniform_1i(ctx->post_prog_id, "hd", TEX_UNIT_HD_LAYER);
     bind_uniform_1i(ctx->post_prog_id, "fx", TEX_UNIT_FX);
     bind_uniform_1i(ctx->post_prog_id, "has_fx", 0);
+
+    activate_program(ctx->scene_prog_id);
+    bind_uniform_4fv(ctx->scene_prog_id, "projection", projection_matrix);
+    bind_uniform_1i(ctx->scene_prog_id, "classic", TEX_UNIT_CLASSIC);
+    bind_uniform_1i(ctx->scene_prog_id, "plain", TEX_UNIT_PLAIN);
+    bind_uniform_1i(ctx->scene_prog_id, "hd", TEX_UNIT_HD_LAYER);
+    bind_uniform_1i(ctx->scene_prog_id, "fx", TEX_UNIT_FX);
+    bind_uniform_1i(ctx->scene_prog_id, "material", TEX_UNIT_MATERIAL);
+    bind_uniform_1i(ctx->scene_prog_id, "has_fx", 0);
+
+    activate_program(ctx->bloom_down_prog_id);
+    bind_uniform_4fv(ctx->bloom_down_prog_id, "projection", projection_matrix);
+    activate_program(ctx->bloom_up_prog_id);
+    bind_uniform_4fv(ctx->bloom_up_prog_id, "projection", projection_matrix);
+
+    activate_program(ctx->final_prog_id);
+    bind_uniform_4fv(ctx->final_prog_id, "projection", projection_matrix);
+    bind_uniform_1i(ctx->final_prog_id, "scene", TEX_UNIT_SCENE);
+    bind_uniform_1i(ctx->final_prog_id, "bloom", TEX_UNIT_BLOOM);
 
     activate_program(ctx->debug_atlas_prog_id);
     bind_uniform_4fv(ctx->debug_atlas_prog_id, "projection", projection_matrix);
@@ -517,8 +599,10 @@ static int wide_extension(const gl3_hd_context *ctx) {
 }
 
 static void delete_programs(gl3_hd_context *ctx) {
-    GLuint *programs[] = {&ctx->palette_prog_id, &ctx->rgba_prog_id,        &ctx->plain_prog_id, &ctx->sprite_prog_id,
-                          &ctx->post_prog_id,    &ctx->debug_atlas_prog_id, &ctx->fx_prog_id};
+    GLuint *programs[] = {&ctx->palette_prog_id,  &ctx->rgba_prog_id,  &ctx->plain_prog_id,
+                          &ctx->sprite_prog_id,   &ctx->post_prog_id,  &ctx->debug_atlas_prog_id,
+                          &ctx->fx_prog_id,       &ctx->scene_prog_id, &ctx->bloom_down_prog_id,
+                          &ctx->bloom_up_prog_id, &ctx->final_prog_id};
     for(unsigned i = 0; i < sizeof(programs) / sizeof(programs[0]); i++) {
         if(*programs[i] != 0) {
             delete_program(*programs[i]);
@@ -534,7 +618,11 @@ static bool create_programs(gl3_hd_context *ctx) {
            create_program(&ctx->sprite_prog_id, "hd_sprite.vert", "hd_sprite.frag") &&
            create_program(&ctx->post_prog_id, "hd_post.vert", "hd_post.frag") &&
            create_program(&ctx->debug_atlas_prog_id, "rgba.vert", "debug_atlas.frag") &&
-           create_program(&ctx->fx_prog_id, "hd_particle.vert", "hd_particle.frag");
+           create_program(&ctx->fx_prog_id, "hd_particle.vert", "hd_particle.frag") &&
+           create_program(&ctx->scene_prog_id, "hd_post.vert", "hd_scene.frag") &&
+           create_program(&ctx->bloom_down_prog_id, "hd_post.vert", "hd_bloom_down.frag") &&
+           create_program(&ctx->bloom_up_prog_id, "hd_post.vert", "hd_bloom_up.frag") &&
+           create_program(&ctx->final_prog_id, "hd_post.vert", "hd_final.frag");
 }
 
 static bool setup_context(void *userdata, int window_w, int window_h, bool fullscreen, bool vsync, int aspect,
@@ -589,6 +677,8 @@ static bool setup_context(void *userdata, int window_w, int window_h, bool fulls
     create_instance_buffer(ctx);
     create_particle_buffer(ctx);
     ctx->empty_array = create_array(1, 1, NULL);
+    bind_array(TEX_UNIT_HD_NORMAL, ctx->empty_array);
+    bind_array(TEX_UNIT_HD_EMISSIVE, ctx->empty_array);
     hashmap_create(&ctx->hd_by_guid);
     ctx->base_uploaded = false;
     vga_state_mark_dirty();
@@ -679,6 +769,11 @@ static void close_context(void *userdata) {
     vao_free(ctx->fx_vao);
     render_target_free(&ctx->fx_target);
     render_target_free(&ctx->hd_target);
+    render_target_free(&ctx->material_target);
+    render_target_free(&ctx->scene_target);
+    for(int i = 0; i < BLOOM_LEVELS; i++) {
+        render_target_free(&ctx->bloom_targets[i]);
+    }
     free_classic_targets(ctx);
     remaps_free(&ctx->remaps);
     gl_palette_free(&ctx->palette);
@@ -799,7 +894,10 @@ static void draw_surface(void *userdata, const surface *src_surface, irect *wher
         in->params[0] = 0;
     }
     const bool mask = file >= 0 && entry->colormask && ctx->textures[file].mask != 0;
-    in->params[1] = (GLint)(flip_mode & (FLIP_HORIZONTAL | FLIP_VERTICAL)) | (mask ? 4 : 0);
+    const bool hud = ctx->anchor != VIDEO_ANCHOR_PLAYFIELD && !ctx->drawing_background;
+    in->params[1] = (GLint)(flip_mode & (FLIP_HORIZONTAL | FLIP_VERTICAL)) | (mask ? 4 : 0) | (hud ? INSTANCE_HUD : 0) |
+                    (file >= 0 && ctx->textures[file].normal != 0 ? INSTANCE_NORMAL : 0) |
+                    (file >= 0 && ctx->textures[file].emissive != 0 ? INSTANCE_EMISSIVE : 0);
     in->params[2] = src_surface->transparent;
     in->params[3] = (GLint)options;
     in->pal[0] = palette_offset;
@@ -857,6 +955,37 @@ static void draw_particles(void *userdata, const video_particle *particles, int 
     }
 }
 
+// A soft contact shadow: an instance of the HD layer only (the classic image has no shadow there), so that what is
+// drawn after it covers it.
+static void draw_soft_shadow(void *userdata, float x, float y, float half_w, float strength) {
+    gl3_hd_context *ctx = userdata;
+    if(ctx->instance_count >= MAX_INSTANCES || ctx->run_count >= MAX_RUNS || half_w <= 0.0f || strength <= 0.0f) {
+        return;
+    }
+    const float half_h = half_w * SOFT_SHADOW_FLATNESS;
+    hd_instance *in = &ctx->instances[ctx->instance_count];
+    memset(in, 0, sizeof(hd_instance));
+    in->dst[0] = x - half_w;
+    in->dst[1] = y - half_h;
+    in->dst[2] = 2.0f * half_w;
+    in->dst[3] = 2.0f * half_h;
+    in->hd[0] = clampf(strength, 0.0f, 1.0f);
+    in->params[1] = INSTANCE_SOFT_SHADOW;
+    in->params[2] = -1;
+    in->pal[1] = 255;
+    in->pal[3] = 255;
+    const bool clip = ctx->view_e > 0 && ctx->anchor == VIDEO_ANCHOR_PLAYFIELD;
+    add_instance_to_runs(ctx, -1, clip);
+    ctx->instance_count++;
+}
+
+static void set_lighting(void *userdata, const video_lighting *lighting) {
+    gl3_hd_context *ctx = userdata;
+    ctx->lighting = *lighting;
+    ctx->lighting.light_count = clamp(ctx->lighting.light_count, 0, VIDEO_MAX_LIGHTS);
+    ctx->lighting_set = true;
+}
+
 static void render_prepare(void *userdata, const unsigned framebuffer_options) {
     gl3_hd_context *ctx = userdata;
     const bool wide = (framebuffer_options & FBUFOPT_WIDE) != 0 && hd_pack_configured_widescreen() && ctx->aspect == 0;
@@ -864,6 +993,7 @@ static void render_prepare(void *userdata, const unsigned framebuffer_options) {
     object_array_prepare(ctx->objects);
     reset_draws(ctx);
     ctx->fx_count = 0;
+    ctx->lighting_set = false;
     activate_program(ctx->rgba_prog_id);
     bind_uniform_1u(ctx->rgba_prog_id, "framebuffer_options", framebuffer_options);
 }
@@ -1101,6 +1231,149 @@ static void draw_fx_layer(gl3_hd_context *ctx) {
     ctx->fx_drawn = true;
 }
 
+// Material pass: the sprites of the HD layer once more, into the material layer (normal, emissive, lit).
+static void draw_material_layer(gl3_hd_context *ctx) {
+    if(ctx->material_target == NULL || ctx->scene_w != ctx->hd_w || ctx->scene_h != ctx->hd_h) {
+        render_target_free(&ctx->material_target);
+        ctx->material_target =
+            render_target_create(TEX_UNIT_MATERIAL, ctx->hd_w, ctx->hd_h, GL_RGBA8, GL_RGBA, GL_LINEAR);
+    }
+    render_target_activate(ctx->material_target);
+    glViewport(0, 0, ctx->hd_w, ctx->hd_h);
+    glClearColor(0.5, 0.5, 0.0, 1.0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(0.0, 0.0, 0.0, 1.0);
+    if(ctx->instance_count == 0) {
+        return;
+    }
+    // The instances are in the buffer already (draw_hd_layer)
+    vao_use(ctx->instance_vao);
+    bindings_bind_vbo(ctx->instance_vbo);
+    activate_program(ctx->sprite_prog_id);
+    bind_uniform_1i(ctx->sprite_prog_id, "pass_mode", 1);
+    const GLfloat units_to_px = (GLfloat)ctx->hd_w / (GLfloat)view_w(ctx);
+    bind_uniform_2f(ctx->sprite_prog_id, "scale", units_to_px, (GLfloat)ctx->hd_h / NATIVE_H);
+    const int clip_x0 = (int)((GLfloat)ctx->view_e * units_to_px + 0.5f);
+    const int clip_x1 = (int)((GLfloat)(ctx->view_e + NATIVE_W) * units_to_px + 0.5f);
+    glScissor(clip_x0, 0, clip_x1 - clip_x0, ctx->hd_h);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_SRC1_COLOR);
+    for(int i = 0; i < ctx->run_count; i++) {
+        const hd_run *run = &ctx->runs[i];
+        const hd_texture *t = run->file >= 0 ? &ctx->textures[run->file] : NULL;
+        bind_array(TEX_UNIT_HD_ALBEDO, t != NULL ? t->albedo : ctx->empty_array);
+        bind_array(TEX_UNIT_HD_NORMAL, t != NULL && t->normal != 0 ? t->normal : ctx->empty_array);
+        bind_array(TEX_UNIT_HD_EMISSIVE, t != NULL && t->emissive != 0 ? t->emissive : ctx->empty_array);
+        GLint page = glGetUniformLocation(ctx->sprite_prog_id, "hd_page");
+        glUniform1f(page, t != NULL ? (GLfloat)t->size : 1.0f);
+        set_instance_layout((size_t)run->start);
+        if(run->clip) {
+            glEnable(GL_SCISSOR_TEST);
+        }
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, run->count);
+        glDisable(GL_SCISSOR_TEST);
+    }
+    glDisable(GL_BLEND);
+    bind_uniform_1i(ctx->sprite_prog_id, "pass_mode", 0);
+}
+
+// The lit picture, into the half-float scene image at the HD layer's size.
+static void draw_scene(gl3_hd_context *ctx) {
+    if(ctx->scene_target == NULL || ctx->scene_w != ctx->hd_w || ctx->scene_h != ctx->hd_h) {
+        render_target_free(&ctx->scene_target);
+        ctx->scene_target = render_target_create(TEX_UNIT_SCENE, ctx->hd_w, ctx->hd_h, GL_RGBA16F, GL_RGBA, GL_LINEAR);
+        ctx->scene_w = ctx->hd_w;
+        ctx->scene_h = ctx->hd_h;
+    }
+    const video_lighting *l = &ctx->lighting;
+    render_target_activate(ctx->scene_target);
+    glViewport(0, 0, ctx->hd_w, ctx->hd_h);
+    activate_program(ctx->scene_prog_id);
+    const GLuint p = ctx->scene_prog_id;
+    bind_uniform_1i(p, "has_fx", ctx->fx_drawn ? 1 : 0);
+    bind_uniform_1i(p, "lit", l->lit ? 1 : 0);
+    glUniform3fv(glGetUniformLocation(p, "ambient_top"), 1, l->ambient_top);
+    glUniform3fv(glGetUniformLocation(p, "ambient_bottom"), 1, l->ambient_bottom);
+    glUniform3fv(glGetUniformLocation(p, "key_dir"), 1, l->key_dir);
+    glUniform1f(glGetUniformLocation(p, "key_strength"), l->key_strength);
+    glUniform1f(glGetUniformLocation(p, "emissive_gain"), l->emissive);
+    glUniform1f(glGetUniformLocation(p, "view_w"), (GLfloat)view_w(ctx));
+    glUniform1f(glGetUniformLocation(p, "view_e"), (GLfloat)ctx->view_e);
+    GLfloat pos[VIDEO_MAX_LIGHTS * 4];
+    GLfloat col[VIDEO_MAX_LIGHTS * 3];
+    for(int i = 0; i < l->light_count; i++) {
+        const video_light *light = &l->lights[i];
+        pos[i * 4 + 0] = light->x;
+        pos[i * 4 + 1] = light->y;
+        pos[i * 4 + 2] = fmaxf(light->radius, 1.0f);
+        pos[i * 4 + 3] = fmaxf(light->height, 1.0f);
+        col[i * 3 + 0] = light->r;
+        col[i * 3 + 1] = light->g;
+        col[i * 3 + 2] = light->b;
+    }
+    bind_uniform_1i(p, "light_count", l->light_count);
+    if(l->light_count > 0) {
+        glUniform4fv(glGetUniformLocation(p, "light_pos"), l->light_count, pos);
+        glUniform3fv(glGetUniformLocation(p, "light_col"), l->light_count, col);
+    }
+    glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+}
+
+// Bloom: the scene image halved BLOOM_LEVELS times (keeping only light brighter than white), then added back up.
+static void draw_bloom(gl3_hd_context *ctx) {
+    int w = ctx->hd_w, h = ctx->hd_h;
+    for(int i = 0; i < BLOOM_LEVELS; i++) {
+        w = max2(w / 2, 1);
+        h = max2(h / 2, 1);
+        if(ctx->bloom_targets[i] == NULL || ctx->bloom_w[i] != w || ctx->bloom_h[i] != h) {
+            render_target_free(&ctx->bloom_targets[i]);
+            ctx->bloom_targets[i] = render_target_create(TEX_UNIT_BLOOM, w, h, GL_RGBA16F, GL_RGBA, GL_LINEAR);
+            ctx->bloom_w[i] = w;
+            ctx->bloom_h[i] = h;
+        }
+    }
+    activate_program(ctx->bloom_down_prog_id);
+    for(int i = 0; i < BLOOM_LEVELS; i++) {
+        const int src_w = i == 0 ? ctx->hd_w : ctx->bloom_w[i - 1];
+        const int src_h = i == 0 ? ctx->hd_h : ctx->bloom_h[i - 1];
+        render_target_bind(i == 0 ? ctx->scene_target : ctx->bloom_targets[i - 1]);
+        render_target_activate(ctx->bloom_targets[i]);
+        glViewport(0, 0, ctx->bloom_w[i], ctx->bloom_h[i]);
+        bind_uniform_1i(ctx->bloom_down_prog_id, "src", i == 0 ? TEX_UNIT_SCENE : TEX_UNIT_BLOOM);
+        bind_uniform_1i(ctx->bloom_down_prog_id, "first", i == 0 ? 1 : 0);
+        bind_uniform_2f(ctx->bloom_down_prog_id, "texel", 1.0f / (GLfloat)src_w, 1.0f / (GLfloat)src_h);
+        glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+    }
+    activate_program(ctx->bloom_up_prog_id);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_ONE);
+    for(int i = BLOOM_LEVELS - 1; i > 0; i--) {
+        render_target_bind(ctx->bloom_targets[i]);
+        render_target_activate(ctx->bloom_targets[i - 1]);
+        glViewport(0, 0, ctx->bloom_w[i - 1], ctx->bloom_h[i - 1]);
+        bind_uniform_1i(ctx->bloom_up_prog_id, "src", TEX_UNIT_BLOOM);
+        bind_uniform_2f(ctx->bloom_up_prog_id, "texel", 1.0f / (GLfloat)ctx->bloom_w[i],
+                        1.0f / (GLfloat)ctx->bloom_h[i]);
+        glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+    }
+    glDisable(GL_BLEND);
+}
+
+static void finish_lit_onscreen(gl3_hd_context *ctx) {
+    render_target_deactivate();
+    set_screen_viewport(ctx);
+    if(ctx->bloom_targets[0] != NULL) {
+        render_target_bind(ctx->bloom_targets[0]);
+    }
+    activate_program(ctx->final_prog_id);
+    glUniform1f(glGetUniformLocation(ctx->final_prog_id, "bloom_strength"),
+                ctx->bloom_targets[0] != NULL ? ctx->lighting.bloom : 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+}
+
 static void finish_onscreen(gl3_hd_context *ctx) {
     render_target_deactivate();
     set_screen_viewport(ctx);
@@ -1122,7 +1395,18 @@ static void render_finish(void *userdata) {
         resolve_classic(ctx);
         draw_hd_layer(ctx);
         draw_fx_layer(ctx);
-        finish_onscreen(ctx);
+        if(ctx->lighting_set && (ctx->lighting.lit || ctx->lighting.bloom > 0.0f)) {
+            if(ctx->lighting.lit) {
+                draw_material_layer(ctx);
+            }
+            draw_scene(ctx);
+            if(ctx->lighting.bloom > 0.0f) {
+                draw_bloom(ctx);
+            }
+            finish_lit_onscreen(ctx);
+        } else {
+            finish_onscreen(ctx);
+        }
     }
 
     if(ctx->screenshot_cb) {
@@ -1226,5 +1510,7 @@ void gl3_hd_renderer_set_callbacks(renderer *r) {
     r->last_present = last_present;
     r->move_target_smooth = move_target_smooth;
     r->draw_particles = draw_particles;
+    r->set_lighting = set_lighting;
+    r->draw_soft_shadow = draw_soft_shadow;
     r->hd_presentation = true;
 }

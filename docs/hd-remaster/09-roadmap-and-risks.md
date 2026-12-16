@@ -53,7 +53,7 @@ Each phase ends with an **exit gate**. A phase isn't started until the previous 
 
 ### Phase 8: Effects II: lighting & shadows
 - Normal/emissive maps, arena key light, dynamic lights from events, soft contact shadows, bloom and tone mapping.
-- **Exit gate:** performance targets met with effects on; all effects toggleable.
+- **Exit gate:** performance targets met with effects on; all effects toggleable. *(Done: see [doc 19](19-phase8-results.md). Placeholder normal maps only; real normal and emissive maps come with the art.)*
 
 ### Phase 9: 2.5D arenas & environmental effects
 - Layered parallax backgrounds with depth, per-arena ambient effects (fire pit embers, power plant arcs, weather), hazard visuals driven by BK hazard events.

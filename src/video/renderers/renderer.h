@@ -7,6 +7,7 @@
 
 #include "video/enums.h"
 #include "video/surface.h"
+#include "video/video_light.h"
 #include "video/video_particle.h"
 
 typedef struct renderer renderer;
@@ -79,6 +80,12 @@ typedef uint64_t (*last_present_fn)(void *ctx);
 typedef void (*move_target_smooth_fn)(void *ctx, float x, float y);
 typedef void (*draw_particles_fn)(void *ctx, const video_particle *particles, int count);
 
+// Lighting, optional (NULL): the light of the next frame (docs/hd-remaster/19-phase8-results.md), and a soft round
+// contact shadow on the floor, drawn in drawing order like a sprite (x, y: centre in 320x200 units, half_w: half
+// width, strength: 0..1).
+typedef void (*set_lighting_fn)(void *ctx, const video_lighting *lighting);
+typedef void (*draw_soft_shadow_fn)(void *ctx, float x, float y, float half_w, float strength);
+
 struct renderer {
     get_availability_fn get_availability;
     get_description_fn get_description;
@@ -112,6 +119,8 @@ struct renderer {
     last_present_fn last_present;
     move_target_smooth_fn move_target_smooth;
     draw_particles_fn draw_particles;
+    set_lighting_fn set_lighting;
+    draw_soft_shadow_fn draw_soft_shadow;
 
     bool hd_presentation; ///< Wants the engine's HD presentation options (snapshot interpolation)
 

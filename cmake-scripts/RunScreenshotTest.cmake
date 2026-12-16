@@ -8,8 +8,8 @@
 # RENDERER (default OpenGL3) and GAME_ARGS run another renderer against the same or other golden images.
 # DIFFERENT_FROM: at least one capture must differ from the image of the same name there (a test of an option
 # that changes the picture, such as interpolation, must not pass by drawing the plain frames).
-# The HD effects (particles, screen shake v2) are off unless GAME_ARGS sets --particles or --shake: golden images
-# show the classic presentation, and a test of the effects asks for them.
+# The HD effects (particles, screen shake v2, lighting, soft shadows, bloom) are off unless GAME_ARGS sets them:
+# golden images show the classic presentation, and a test of the effects asks for them.
 # Set OMF_UPDATE_GOLDENS=1 to (re)write the golden images instead of comparing.
 
 foreach(_var OPENOMF IMGDIFF RESOURCE_DIR REC TICKS GOLDEN_DIR TRACE_GOLDEN WORK_DIR)
@@ -45,6 +45,15 @@ if(NOT "${GAME_ARGS}" MATCHES "--particles")
 endif()
 if(NOT "${GAME_ARGS}" MATCHES "--shake")
     list(APPEND _shot_args "--shake=classic")
+endif()
+if(NOT "${GAME_ARGS}" MATCHES "--lighting")
+    list(APPEND _shot_args "--lighting=off")
+endif()
+if(NOT "${GAME_ARGS}" MATCHES "--shadows")
+    list(APPEND _shot_args "--shadows=classic")
+endif()
+if(NOT "${GAME_ARGS}" MATCHES "--bloom")
+    list(APPEND _shot_args "--bloom=off")
 endif()
 foreach(_tick ${TICKS})
     list(APPEND _shot_args "--screenshot-at=${_tick}")
