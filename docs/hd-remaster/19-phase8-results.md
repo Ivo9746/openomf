@@ -23,7 +23,7 @@ switches off.
 | Unit tests: light list, arena table, tone curve | `testing/test_lighting.c`, 7 tests: a hit lights up and fades; rollback (2); the strongest 32 lights are kept; every arena has light and other scenes are never lit; ambient gradient and flicker (deterministic, only dims); the tone curve is the identity up to 0.95, then rises smoothly and stays below white. `openomf_test_main`: 344 of 344. |
 | Benchmark: 4K with everything on, ≥ 60 FPS, 99th percentile < 16.7 ms | RTX 3060 Ti, 3837×2160 HD layer (widescreen), lighting, soft shadows, bloom HIGH and particles: **140.7 FPS, 99th percentile 7.29 ms**. That is the same as with everything off. See [Benchmark](#benchmark). |
 | Full suite Debug and Release | `ctest -E soak`: 284 of 284 in Release and in Debug. That is the 275 of Phase 12, plus `hdtool.validate-2x`, the 5 `shot-light`, the 3 per-option tests and the lit tour inside `tour.scenes`. |
-| CI on Windows and Linux | Runs after the push of `hd/phase8-lighting`. |
+| CI on Windows and Linux | Commit `82a260f3`: HD regression run 49854702783 passed on Windows and on Linux. HD release run 49854702732 built the installer and ZIP and passed the install test. |
 
 ## What changed
 
