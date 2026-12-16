@@ -29,3 +29,13 @@ int get_version_patch(void) {
 char *get_version_label(void) {
     return LABEL_STR;
 }
+
+#ifdef HD_EDITION
+#define HD_EDITION_STR HD_EDITION
+#else
+#define HD_EDITION_STR "dev"
+#endif
+
+const char *get_hd_edition_string(void) {
+    return HD_EDITION_STR;
+}

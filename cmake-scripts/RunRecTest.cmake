@@ -7,6 +7,8 @@
 # With -DROLLBACK=<ticks>, every <ticks> ticks of a fight the game goes back as many ticks and runs them again out of
 # sight (--rollback-test). The run must still match the same goldens, every run-again state must equal the one it
 # replaces, and the effects trace must show each presentation event exactly once: none missing, none twice.
+# With an empty RESOURCE_DIR the game finds its resources itself, next to its executable: the test of an installed copy
+# (packaging/windows/test-install.ps1).
 
 foreach(_var OPENOMF RESOURCE_DIR REC GOLDEN PRESENTATION_GOLDEN WORK_DIR)
     if(NOT DEFINED ${_var})
@@ -32,7 +34,11 @@ if(DEFINED ROLLBACK)
     set(_extra_args "--rollback-test=${ROLLBACK}" --effects-trace "${WORK_DIR}/effects.trace")
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/NoControllers.cmake")
-set(ENV{OPENOMF_RESOURCE_PATH} "${RESOURCE_DIR}")
+if(RESOURCE_DIR STREQUAL "")
+    unset(ENV{OPENOMF_RESOURCE_PATH})
+else()
+    set(ENV{OPENOMF_RESOURCE_PATH} "${RESOURCE_DIR}")
+endif()
 set(ENV{OPENOMF_STATE_PATH} "${WORK_DIR}/state")
 set(ENV{OPENOMF_CONFIG_PATH} "${WORK_DIR}/config")
 

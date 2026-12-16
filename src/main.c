@@ -2,6 +2,7 @@
 #include "engine.h"
 #include "game/common_defines.h"
 #include "game/game_state.h"
+#include "game/utils/first_run.h"
 #include "game/utils/settings.h"
 #include "game/utils/version.h"
 #include "platform/time.h"
@@ -14,6 +15,7 @@
 #include "utils/log.h"
 #include "utils/msgbox.h"
 #include "utils/random.h"
+#include "video/video.h"
 
 #include <enet/enet.h>
 #include <stdio.h>
@@ -172,7 +174,7 @@ int main(int argc, char *argv[]) {
         goto exit_0;
     }
     if(vers->count > 0) {
-        printf("OpenOMF v%s\n", get_version_string());
+        printf("OpenOMF v%s, HD remaster build %s (unofficial)\n", get_version_string(), get_hd_edition_string());
         printf("Source available at https://github.com/omf2097/ under MIT License\n");
         printf("(C) 2097 Tuomas Virtanen, Andrew Thompson, Hunter and others\n");
         goto exit_0;
@@ -421,7 +423,7 @@ int main(int argc, char *argv[]) {
     log_add_file(path_c(&log_filename), LOG_INFO);
 
     // Simple header
-    log_info("Starting OpenOMF v%s", get_version_string());
+    log_info("Starting OpenOMF v%s, HD remaster build %s", get_version_string(), get_hd_edition_string());
     if(strlen(git_sha1_hash) > 0) {
         log_info("Git SHA1 hash: %s", git_sha1_hash);
     }
@@ -431,6 +433,7 @@ int main(int argc, char *argv[]) {
 
     // Init config
     const path settings_filename = get_config_filename();
+    const bool first_run = !path_is_file(&settings_filename);
     if(settings_init(path_c(&settings_filename))) {
         err_msgbox("Failed to initialize settings file");
         log_error("Failed to initialize settings file");
@@ -438,6 +441,19 @@ int main(int argc, char *argv[]) {
         goto exit_1;
     }
     settings_load();
+
+    // A player's first start: the HD renderer and a window that fits the desktop. Not when the run names its
+    // renderer (every test does), and not for a window size given on the command line.
+    if(first_run && strlen(init_flags.force_renderer) == 0) {
+        int usable_w = 0, usable_h = 0;
+        if(init_flags.window_w <= 0) {
+            video_usable_display_size(&usable_w, &usable_h);
+        }
+        first_run_apply(settings_get(), usable_w, usable_h);
+        settings_save();
+        log_info("First start: renderer %s, window %dx%d", settings_get()->video.renderer,
+                 settings_get()->video.screen_w, settings_get()->video.screen_h);
+    }
 
     // Network game override stuff
     if(ip) {

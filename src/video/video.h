@@ -31,6 +31,12 @@ typedef void (*video_screenshot_signal)(const irect *rect, unsigned char *data, 
 void video_scan_renderers(void);
 
 /**
+ * @brief Size of the usable area of the first display (the desktop without the taskbar).
+ * @return false if SDL cannot tell; w and h are then 0.
+ */
+bool video_usable_display_size(int *w, int *h);
+
+/**
  * @brief Get the number of available renderers
  * @return Number of available renderers
  */

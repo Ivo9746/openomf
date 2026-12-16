@@ -69,6 +69,8 @@ Each phase ends with an **exit gate**. A phase isn't started until the previous 
 
 ### Phase 12: Windows release packaging
 - Installer, `%APPDATA%` user data, optional HD pack downloads, first-run settings, optional signing.
+- *Done before Phases 8–11, so that later work starts from a working release ([doc 18](18-phase12-results.md)).
+  Pack downloads and signing are not done yet.*
 
 ## 2. Dependency graph
 

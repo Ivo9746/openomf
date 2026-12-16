@@ -16,6 +16,7 @@
 #include "game/presentation/screen_shake.h"
 #include "game/protos/object.h"
 #include "game/protos/scene.h"
+#include "game/utils/first_run.h"
 #include "game/utils/settings.h"
 #include "game/utils/state_trace.h"
 #include "platform/time.h"
@@ -26,6 +27,7 @@
 #include "resources/sounds_loader.h"
 #include "utils/allocator.h"
 #include "utils/c_array_util.h"
+#include "utils/c_string_util.h"
 #include "utils/log.h"
 #include "utils/miscmath.h"
 #include "utils/png_writer.h"
@@ -92,12 +94,19 @@ int engine_init(const engine_init_flags *init_flags) {
     }
     effects_reset();
 
-    // HD renderer: the pack from --hd-pack, else from the settings, else the "hd" folder in the resource folder.
+    // HD renderer: the pack from --hd-pack, else from the settings, else the "hd" folder in the user data (where a
+    // player can put one: an installed game folder is not writable), else the "hd" folder in the resource folder.
     path hd_dir;
+    path user_hd_pack = get_state_dir();
+    path_append(&user_hd_pack, "hd");
+    path_append(&user_hd_pack, "atlas.tsv");
     if(path_is_set(&init_flags->hd_pack)) {
         hd_dir = init_flags->hd_pack;
     } else if(setting->video.hd_pack != NULL && strlen(setting->video.hd_pack) > 0) {
         path_from_c(&hd_dir, setting->video.hd_pack);
+    } else if(path_is_file(&user_hd_pack)) {
+        hd_dir = get_state_dir();
+        path_append(&hd_dir, "hd");
     } else {
         hd_dir = get_resource_dir();
         path_append(&hd_dir, "hd");
@@ -114,7 +123,18 @@ int engine_init(const engine_init_flags *init_flags) {
     video_scan_renderers();
     audio_scan_backends();
     if(!video_init(renderer, w, h, fs, vsync, aspect, framerate_limit, fb_scale, scaling_mode)) {
-        goto exit_0;
+        // The HD renderer needs a little more of the GPU than the classic one (floating-point render targets). If
+        // it was not forced, fall back to the classic renderer and keep that choice in the settings.
+        if(strlen(init_flags->force_renderer) > 0 || strcmp(renderer, FIRST_RUN_RENDERER) != 0) {
+            goto exit_0;
+        }
+        log_error("Renderer %s failed, falling back to %s", renderer, FIRST_RUN_FALLBACK_RENDERER);
+        strncpy_or_truncate(settings_get()->video.renderer, FIRST_RUN_FALLBACK_RENDERER,
+                            sizeof(settings_get()->video.renderer));
+        renderer = settings_get()->video.renderer;
+        if(!video_init(renderer, w, h, fs, vsync, aspect, framerate_limit, fb_scale, scaling_mode)) {
+            goto exit_0;
+        }
     }
     if(!audio_init(player, frequency, mono, resampler, music_volume, sound_volume)) {
         goto exit_1;

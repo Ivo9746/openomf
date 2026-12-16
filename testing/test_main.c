@@ -37,6 +37,7 @@ void effects_test_suite(CU_pSuite suite);
 void sprite_replacement_test_suite(CU_pSuite suite);
 void frame_key_test_suite(CU_pSuite suite);
 void hd_pack_test_suite(CU_pSuite suite);
+void first_run_test_suite(CU_pSuite suite);
 
 int main(int argc, char **argv) {
     CU_pSuite suite = NULL;
@@ -72,6 +73,12 @@ int main(int argc, char **argv) {
         goto end;
     }
     hd_pack_test_suite(hd_pack_suite);
+
+    CU_pSuite first_run_suite = CU_add_suite("First start", NULL, NULL);
+    if(first_run_suite == NULL) {
+        goto end;
+    }
+    first_run_test_suite(first_run_suite);
 
     CU_pSuite str_suite = CU_add_suite("String", NULL, NULL);
     if(str_suite == NULL) {

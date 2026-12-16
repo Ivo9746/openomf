@@ -188,7 +188,11 @@ endif()
 #configure version
 include("cmake-scripts/version.cmake")
 set_source_files_properties("src/main.c" PROPERTIES COMPILE_DEFINITIONS SHA1_HASH="${SHA1_HASH}")
-set(VERSION_DEFINITIONS V_MAJOR=${VERSION_MAJOR} V_MINOR=${VERSION_MINOR} V_PATCH=${VERSION_PATCH} V_LABEL="${VERSION_LABEL}")
+# Name of this HD remaster build (docs/hd-remaster/18-phase12-results.md), shown in the window title, the HD options
+# menu and the file properties of openomf.exe. The release workflow sets it, e.g. "hd.1".
+set(OMF_HD_EDITION "dev" CACHE STRING "Name of this HD remaster build")
+set(VERSION_DEFINITIONS V_MAJOR=${VERSION_MAJOR} V_MINOR=${VERSION_MINOR} V_PATCH=${VERSION_PATCH} V_LABEL="${VERSION_LABEL}"
+    HD_EDITION="${OMF_HD_EDITION}")
 set_source_files_properties("src/game/utils/version.c" PROPERTIES COMPILE_DEFINITIONS "${VERSION_DEFINITIONS}")
 
 if(WIN32)
@@ -375,9 +379,11 @@ if(USE_COLORS)
     message(STATUS "Enabled terminal colors")
 endif()
 
-# Set icon for windows executable
+# Set icon and file properties (version, product name) for windows executable
 if(WIN32)
-    SET(ICON_RESOURCE "resources/icons/openomf.rc")
+    set(OMF_ICON_FILE "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/openomf.ico")
+    configure_file(resources/icons/openomf_hd.rc.in "${CMAKE_CURRENT_BINARY_DIR}/openomf_hd.rc" @ONLY)
+    set(ICON_RESOURCE "${CMAKE_CURRENT_BINARY_DIR}/openomf_hd.rc")
 endif()
 
 # Only strip on GCC (clang does not appreciate)

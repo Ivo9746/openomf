@@ -169,6 +169,25 @@ static bool video_find_renderer(const char *try_name) {
     return false;
 }
 
+bool video_usable_display_size(int *w, int *h) {
+    *w = 0;
+    *h = 0;
+    if(SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
+        log_warn("Unable to initialize SDL video to read the display size: %s", SDL_GetError());
+        return false;
+    }
+    SDL_Rect bounds;
+    const bool ok = SDL_GetDisplayUsableBounds(0, &bounds) == 0;
+    if(ok) {
+        *w = bounds.w;
+        *h = bounds.h;
+    } else {
+        log_warn("Unable to read the display size: %s", SDL_GetError());
+    }
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    return ok;
+}
+
 bool video_init(const char *try_name, int window_w, int window_h, bool fullscreen, bool vsync, int aspect,
                 int framerate_limit, int fb_scale, int scaling_mode) {
     if(!video_find_renderer(try_name)) {

@@ -1,0 +1,167 @@
+name: HD release
+
+# Windows release of the OpenOMF HD remaster (docs/hd-remaster/18-phase12-results.md): builds Release x64, runs the
+# whole test suite, makes the installer and the portable ZIP, installs, plays and uninstalls them, and keeps them as
+# artifacts. A tag "hd.<n>" (e.g. hd.1) names the build and also makes a draft release: it becomes public only when
+# someone publishes it on GitHub. Tags that start with "hd." do not look like version tags to version.cmake.
+
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: 'Name of the HD build, e.g. hd.1'
+        required: true
+        default: 'dev'
+  push:
+    tags:
+      - 'hd.*'
+    branches:
+      - 'hd/**'
+    paths:
+      - 'packaging/windows/**'
+      - '.github/workflows/hd-release.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hd-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # Same build the golden images were made with
+      MESA_URL: https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z
+      MESA_SHA256: 64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1
+      MODS_URL: https://github.com/omf2097/openomf-music-mod/releases/latest/download/openomf-mods.zip
+    outputs:
+      edition: ${{ steps.edition.outputs.edition }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Name of the build
+        id: edition
+        shell: pwsh
+        env:
+          INPUT_EDITION: ${{ inputs.edition }}
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $edition = $env:GITHUB_REF_NAME }
+          elseif ($env:INPUT_EDITION) { $edition = $env:INPUT_EDITION }
+          else { $edition = 'dev' }
+          if ($edition -notmatch '^[A-Za-z0-9.]{1,24}$') { throw "Bad build name '$edition': letters, digits and dots" }
+          "edition=$edition" >> $env:GITHUB_OUTPUT
+          Write-Host "::notice title=HD build::$edition"
+
+      - name: Prepare VCPKG
+        uses: johnwason/vcpkg-action@v8
+        id: prepare-vcpkg
+        with:
+          manifest-dir: ${{ github.workspace }}
+          triplet: x64-windows-static
+          token: ${{ github.token }}
+          extra-args: --x-feature ci-deps
+
+      - uses: lukka/get-cmake@latest
+
+      - uses: step-security/msvc-dev-cmd@v1
+
+      - name: Get OpenOMF assets
+        uses: ./.github/actions/assets
+
+      - name: Get Mesa llvmpipe and the OpenOMF mods
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:MESA_URL -OutFile mesa.7z
+          if ((Get-FileHash mesa.7z -Algorithm SHA256).Hash -ne $env:MESA_SHA256) { throw 'Mesa archive checksum mismatch' }
+          7z x mesa.7z -omesa x64 | Out-Null
+          Invoke-WebRequest $env:MODS_URL -OutFile openomf-mods.zip
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -S . -B build-rel -G "Ninja Multi-Config" ${{ steps.prepare-vcpkg.outputs.vcpkg-cmake-config }} `
+            -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DUSE_TESTS=On -DUSE_TOOLS=On `
+            "-DOMF_HD_EDITION=${{ steps.edition.outputs.edition }}" `
+            "-DOMF_TEST_ASSETS=$env:GITHUB_WORKSPACE/openomf-assets.zip" "-DOMF_TEST_MESA_DIR=$env:GITHUB_WORKSPACE/mesa/x64"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-rel --config Release
+
+      - name: Test
+        run: ctest --test-dir build-rel -C Release -j 4 --output-on-failure --no-tests=error
+
+      - name: Get Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          ./packaging/windows/build-release.ps1 -BuildDir build-rel -AssetsZip openomf-assets.zip `
+            -ModsZip openomf-mods.zip -OutputDir release -HdEdition "${{ steps.edition.outputs.edition }}"
+
+      - name: Install, play and uninstall
+        shell: pwsh
+        run: |
+          $edition = "${{ steps.edition.outputs.edition }}"
+          ./packaging/windows/test-install.ps1 -WorkDir release-test `
+            -Installer "release/openomf-hd-$edition-windows-x64-setup.exe" `
+            -Zip "release/openomf-hd-$edition-windows-x64.zip" `
+            -MesaDir "$env:GITHUB_WORKSPACE/mesa/x64" -Imgdiff build-rel/Release/imgdiff.exe
+
+      - name: Keep the installer and the ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          name: openomf-hd-${{ steps.edition.outputs.edition }}-windows-x64
+          path: |
+            release/*.exe
+            release/*.zip
+          if-no-files-found: error
+
+      - name: Keep the work folders of failed runs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-test-work
+          path: |
+            release-test
+            build-rel/rectest-work
+            !**/*.exe
+            !**/*.dll
+
+  draft-release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: openomf-hd-${{ needs.windows.outputs.edition }}-windows-x64
+          path: release
+
+      # A draft: only visible to the repository's owner until it is published on GitHub.
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          {
+            echo "Unofficial HD remaster build of OpenOMF, Windows x64. Not made or endorsed by the OpenOMF developers."
+            echo
+            echo "- openomf-hd-${TAG}-windows-x64-setup.exe: installer (per user, no administrator rights needed)"
+            echo "- openomf-hd-${TAG}-windows-x64.zip: portable, unpack and run openomf\\openomf.exe"
+            echo
+            echo "Unsigned: Windows SmartScreen may warn on first start (More info, Run anyway)."
+          } > notes.md
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --draft --prerelease \
+            --title "OpenOMF HD $TAG (unofficial)" --notes-file notes.md

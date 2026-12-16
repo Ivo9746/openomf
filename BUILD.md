@@ -161,6 +161,13 @@ $ cmake -E env OMF_UPDATE_GOLDENS=1 ctest -C Debug -L shot     # after an intend
 
 `run_rectests.sh` still works on Linux and macOS; it checks REC assertions only.
 
+### Windows release (HD remaster)
+
+`packaging/windows/build-release.ps1` turns a Release build into a portable ZIP and an Inno Setup installer, and
+`packaging/windows/test-install.ps1` installs, plays, checks and uninstalls them. Configure with
+`-DOMF_HD_EDITION=<name>` (e.g. `hd.1`) to name the build. The workflow `.github/workflows/hd-release.yml` does all of
+it on GitHub. See `docs/hd-remaster/18-phase12-results.md`.
+
 ### PSP
 
 For PSP-specific build, packaging, and local testing instructions, see [PSP.md](PSP.md).

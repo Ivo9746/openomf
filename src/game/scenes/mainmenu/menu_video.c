@@ -5,6 +5,7 @@
 
 #include "game/gui/gui.h"
 #include "game/utils/settings.h"
+#include "game/utils/version.h"
 #include "utils/allocator.h"
 #include "utils/c_array_util.h"
 #include "utils/c_string_util.h"
@@ -382,6 +383,9 @@ component *menu_hd_create(scene *s) {
                                               "With the OpenGL3-HD renderer: smooth moves the screen between "
                                               "ticks too. Classic is the original.",
                                               screen_shake_toggled, NULL, &setting->video.screen_shake, shake_opts, 4));
-    menu_attach(menu, button_create("DONE", "Back to configuration.", false, false, menu_hd_done, s));
+    static char done_help[96];
+    snprintf(done_help, sizeof(done_help), "Back to configuration. OpenOMF HD build %s, unofficial.",
+             get_hd_edition_string());
+    menu_attach(menu, button_create("DONE", done_help, false, false, menu_hd_done, s));
     return menu;
 }
