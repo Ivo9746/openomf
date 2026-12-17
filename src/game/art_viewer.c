@@ -549,7 +549,7 @@ static const char *mode_name(view_mode mode) {
 
 static void draw_texts(viewer *v) {
     const sprite *sp = current_sprite(v);
-    char line[160], key_path[FRAME_KEY_PATH_SIZE], hex[FRAME_FINGERPRINT_HEX_SIZE];
+    char line[256], key_path[FRAME_KEY_PATH_SIZE], hex[FRAME_FINGERPRINT_HEX_SIZE];
     frame_key_path(&sp->key, key_path, sizeof(key_path));
     const uint64_t fingerprint = sprite_original_fingerprint(sp);
     frame_fingerprint_hex(fingerprint, hex);
@@ -744,7 +744,12 @@ static bool parse_spec(viewer *v, const char *spec, char *name, size_t name_size
             *comma = '\0';
         }
         if(first) {
-            snprintf(name, name_size, "%s", tok);
+            const size_t len = strlen(tok);
+            if(len >= name_size) {
+                log_error("Viewer: %s is not a file of the game", tok);
+                return false;
+            }
+            memcpy(name, tok, len + 1);
             first = false;
             continue;
         }
