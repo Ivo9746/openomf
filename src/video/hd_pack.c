@@ -33,6 +33,8 @@ typedef struct hd_pack {
         hd_pack_parallax_layer layers[HD_PACK_MAX_PARALLAX_LAYERS];
     } parallax[HD_PACK_MAX_PARALLAX];
     int parallax_count;
+    bool has_hud;
+    hd_pack_hud_theme hud;
 } hd_pack;
 
 static char configured_dir[HD_PACK_DIR_SIZE] = "";
@@ -145,6 +147,33 @@ void hd_pack_configure_ambient(hd_ambient ambient) {
 
 hd_ambient hd_pack_configured_ambient(void) {
     return configured_ambient;
+}
+
+static bool configured_hud = false;
+
+void hd_pack_configure_hud(bool hd) {
+    configured_hud = hd;
+}
+
+bool hd_pack_configured_hud(void) {
+    return configured_hud;
+}
+
+static const char *hud_role_names[VIDEO_HUD_COLOR_COUNT] = {
+    "frame", "back", "back_flash", "health", "endurance", "trail", "text", "text_shadow",
+};
+
+int hd_pack_hud_role(const char *name) {
+    for(int i = 0; i < VIDEO_HUD_COLOR_COUNT; i++) {
+        if(strcmp(name, hud_role_names[i]) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+const char *hd_pack_hud_role_name(int role) {
+    return role >= 0 && role < VIDEO_HUD_COLOR_COUNT ? hud_role_names[role] : "";
 }
 
 // Split off the next tab-separated field of a line. Returns NULL when the line has no more fields.
@@ -432,6 +461,103 @@ int hd_pack_parallax_count(const hd_pack *pack) {
     return pack != NULL ? pack->parallax_count : 0;
 }
 
+static bool parse_hud_color(const char *text, uint8_t rgba[4]) {
+    const size_t len = strlen(text);
+    if(len != 6 && len != 8) {
+        return false;
+    }
+    for(size_t i = 0; i < len; i++) {
+        const char ch = text[i];
+        if(!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) {
+            return false;
+        }
+    }
+    const unsigned long v = strtoul(text, NULL, 16);
+    if(len == 6) {
+        rgba[0] = (uint8_t)(v >> 16);
+        rgba[1] = (uint8_t)(v >> 8);
+        rgba[2] = (uint8_t)v;
+        rgba[3] = 255;
+    } else {
+        rgba[0] = (uint8_t)(v >> 24);
+        rgba[1] = (uint8_t)(v >> 16);
+        rgba[2] = (uint8_t)(v >> 8);
+        rgba[3] = (uint8_t)v;
+    }
+    return true;
+}
+
+static bool parse_hud_line(hd_pack_hud_theme *theme, char *line) {
+    char *fields[4];
+    int count = 0;
+    char *cursor = line;
+    while(cursor != NULL) {
+        if(count >= 4) {
+            return false;
+        }
+        fields[count++] = next_field(&cursor);
+    }
+    if(count < 2) {
+        return false;
+    }
+    if(strcmp(fields[0], "outline") == 0) {
+        unsigned long v;
+        if(count != 2 || !parse_uint(fields[1], 2000, &v)) {
+            return false;
+        }
+        theme->outline = (float)v / 1000.0f;
+        return true;
+    }
+    const int role = hd_pack_hud_role(fields[0]);
+    if(role < 0) {
+        return false;
+    }
+    for(int i = 0; i < 3; i++) {
+        const char *text = fields[i + 1 < count ? i + 1 : count - 1];
+        if(!parse_hud_color(text, theme->rgba[role][i])) {
+            return false;
+        }
+    }
+    theme->set[role] = true;
+    return true;
+}
+
+bool hd_pack_parse_hud_theme(hd_pack_hud_theme *theme, const char *tsv) {
+    memset(theme, 0, sizeof(*theme));
+    theme->outline = -1.0f;
+    const size_t len = strlen(tsv);
+    char *text = omf_malloc(len + 1);
+    memcpy(text, tsv, len + 1);
+    bool ok = true;
+    char *line = text;
+    while(line != NULL && *line && ok) {
+        char *eol = strchr(line, '\n');
+        char *next = NULL;
+        if(eol != NULL) {
+            *eol = 0;
+            next = eol + 1;
+        }
+        size_t n = strlen(line);
+        if(n > 0 && line[n - 1] == '\r') {
+            line[n - 1] = 0;
+        }
+        if(line[0] != 0 && line[0] != '#' && !parse_hud_line(theme, line)) {
+            ok = false;
+        }
+        line = next;
+    }
+    omf_free(text);
+    if(!ok) {
+        memset(theme, 0, sizeof(*theme));
+        theme->outline = -1.0f;
+    }
+    return ok;
+}
+
+const hd_pack_hud_theme *hd_pack_hud_theme_of(const hd_pack *pack) {
+    return pack != NULL && pack->has_hud ? &pack->hud : NULL;
+}
+
 float hd_parallax_shift(float depth, float move) {
     const float d = depth < 0.0f ? 0.0f : depth > 1.0f ? 1.0f : depth;
     return -(1.0f - d) * move;
@@ -469,8 +595,21 @@ hd_pack *hd_pack_open(const char *dir) {
             }
             str_free(&text);
         }
-        log_info("HD pack: %d frames in %d texture arrays from %s, %d backgrounds with parallax layers",
-                 pack->entry_count, pack->file_count, dir, pack->parallax_count);
+        path_from_c(&file, dir);
+        path_append(&file, "hud.tsv");
+        if(path_exists(&file)) {
+            str_create(&text);
+            if(!str_from_file(&text, &file)) {
+                log_error("HD pack: cannot read %s", path_c(&file));
+            } else if(hd_pack_parse_hud_theme(&pack->hud, str_c(&text))) {
+                pack->has_hud = true;
+            } else {
+                log_error("HD pack: %s/hud.tsv is malformed: the HUD keeps the game's colours", dir);
+            }
+            str_free(&text);
+        }
+        log_info("HD pack: %d frames in %d texture arrays from %s, %d backgrounds with parallax layers%s",
+                 pack->entry_count, pack->file_count, dir, pack->parallax_count, pack->has_hud ? ", a HUD theme" : "");
     }
     return pack;
 }

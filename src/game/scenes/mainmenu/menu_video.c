@@ -204,6 +204,11 @@ static void ambient_toggled(component *c, void *userdata, int pos) {
     hd_pack_configure_ambient((hd_ambient)pos);
 }
 
+// OpenGL3-HD fight HUD (docs/hd-remaster/21-phase10-results.md), applied from the next frame.
+static void hud_toggled(component *c, void *userdata, int pos) {
+    hd_pack_configure_hud(pos != 0);
+}
+
 // OpenGL3-HD: widescreen arenas on or off, applied from the next frame.
 static void widescreen_toggled(component *c, void *userdata, int pos) {
     hd_pack_configure_widescreen(pos != 0);
@@ -444,6 +449,11 @@ component *menu_hd_create(scene *s) {
                                       "Off shows each tick as it is.",
                                       interpolation_toggled, NULL, &setting->video.interpolation, offon_opts, 2);
     menu_attach(menu, interpolation);
+    const char *hud_opts[] = {"CLASSIC", "HD"};
+    menu_attach(menu, textselector_create_bind_opts("HUD",
+                                                    "With the OpenGL3-HD renderer: sharp health bars, names and "
+                                                    "scores at any resolution. Classic is the original.",
+                                                    hud_toggled, NULL, &setting->video.hud, hud_opts, 2));
     menu_attach(menu,
                 button_create("EFFECTS", "Particles, screen shake, light, shadows, glow, parallax and arena ambience.",
                               false, false, menu_enter_hd_effects, s));

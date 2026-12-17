@@ -62,16 +62,37 @@ typedef struct snap_object {
     bool hazard;    ///< An arena hazard (LAYER_HAZARD): fireball, electric arc, bomb... which glows in HD
 } snap_object;
 
+#define SNAP_HUD_TEXT_LEN 48
+#define SNAP_HUD_MAX_TEXTS 8 // CHR_SCORE_MAX_VISIBLE_TEXTS
+
+/** @brief A score text flying from where it was scored to the score (see chr_score_visible_texts). */
+typedef struct snap_hud_text {
+    char text[SNAP_HUD_TEXT_LEN];
+    int16_t x, y;        ///< 320x200 units
+    float anchor_amount; ///< 0 = playfield, 1 = at its edge of a widescreen view
+} snap_hud_text;
+
 typedef struct snap_hud_player {
     int health;
     int health_max;
     int endurance; ///< Counts up with damage: 0 is fully rested
     int endurance_max;
     int score;
+
+    // The texts of the HUD, as the classic HUD shows them
+    bool show_name; ///< Pilot and HAR name (player 2 has none without a pilot)
+    char name[SNAP_HUD_TEXT_LEN];
+    char har[SNAP_HUD_TEXT_LEN];
+    bool show_total; ///< The total score
+    char total[SNAP_HUD_TEXT_LEN];
+    int ping; ///< Network round trip / 2 in ms; -1 = not a network player
+    int text_count;
+    snap_hud_text texts[SNAP_HUD_MAX_TEXTS];
 } snap_hud_player;
 
 typedef struct snap_hud {
-    bool valid; ///< False outside of fights
+    bool valid;  ///< False outside of fights
+    bool hidden; ///< The HUD is hidden (--hide-ui, the visual debugger)
     snap_hud_player players[2];
 } snap_hud;
 

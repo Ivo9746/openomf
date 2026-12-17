@@ -165,6 +165,11 @@ pack with normal maps (`hdtool placeholder ... --normals`). See `docs/hd-remaste
 tests and the arena run of `tour.scenes` also use its parallax layers (`--parallax`), and the `hazard` tests check
 that hazard hits happen where hazards are drawn. See `docs/hd-remaster/20-phase9-results.md`.
 
+The screenshot tests also select the classic HUD (`--hud=classic`) unless a test asks for the HD HUD
+(`--hud=hd`). The `shot-hud` tests draw it, with the test theme of the placeholder pack (`hdtool placeholder ...
+--hud`) and without a pack. All REC and rollback tests run with `--hud-check`, which compares what the HUD shows with
+the game state every tick and between ticks. See `docs/hd-remaster/21-phase10-results.md`.
+
 `run_rectests.sh` still works on Linux and macOS; it checks REC assertions only.
 
 ### Windows release (HD remaster)

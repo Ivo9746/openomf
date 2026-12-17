@@ -628,18 +628,81 @@ static snap_layer snapshot_layer(int render_layer) {
     }
 }
 
+static void copy_hud_text(char *dst, const char *src) {
+    strncpy_or_truncate(dst, src != NULL ? src : "", SNAP_HUD_TEXT_LEN);
+}
+
+// What the arena's HUD shows this tick (arena_render_overlay), for HUDs drawn from the snapshot.
 static void build_snapshot_hud(game_state *gs, snap_hud *hud, object *const har_objs[2]) {
     hud->valid = scene_is_arena(gs->sc) && har_objs[0] != NULL && har_objs[1] != NULL;
     if(!hud->valid) {
         return;
     }
+    hud->hidden = gs->hide_ui;
     for(int i = 0; i < 2; i++) {
         const har *h = object_get_userdata(har_objs[i]);
-        hud->players[i].health = h->health;
-        hud->players[i].health_max = h->health_max;
-        hud->players[i].endurance = h->endurance;
-        hud->players[i].endurance_max = h->endurance_max;
-        hud->players[i].score = game_player_get_score(game_state_get_player(gs, i))->score;
+        game_player *player = game_state_get_player(gs, i);
+        snap_hud_player *p = &hud->players[i];
+        p->health = h->health;
+        p->health_max = h->health_max;
+        p->endurance = h->endurance;
+        p->endurance_max = h->endurance_max;
+        chr_score *score = game_player_get_score(player);
+        p->score = score->score;
+
+        const char *name = NULL;
+        const char *har_name = NULL;
+        p->show_name = arena_hud_names(gs->sc, i, &name, &har_name);
+        copy_hud_text(p->name, name);
+        copy_hud_text(p->har, har_name);
+        p->show_total = game_player_get_selectable(player) != 0;
+        copy_hud_text(p->total, chr_score_total_text(score));
+        p->ping = player->ctrl != NULL && player->ctrl->type == CTRL_TYPE_NETWORK ? player->ctrl->rtt / 2 : -1;
+
+        chr_score_text_view views[SNAP_HUD_MAX_TEXTS];
+        p->text_count = chr_score_visible_texts(score, views, SNAP_HUD_MAX_TEXTS);
+        for(int t = 0; t < p->text_count; t++) {
+            copy_hud_text(p->texts[t].text, text_c(views[t].text));
+            p->texts[t].x = (int16_t)views[t].x;
+            p->texts[t].y = (int16_t)views[t].y;
+            p->texts[t].anchor_amount = views[t].anchor_amount;
+        }
+    }
+}
+
+// Independent of the snapshot: the HARs' values as arena.c turns them into bars, and the texts the classic HUD draws.
+void game_state_hud_truth_of(game_state *gs, game_state_hud_truth *out) {
+    memset(out, 0, sizeof(*out));
+    object *har_objs[2];
+    for(int i = 0; i < 2; i++) {
+        har_objs[i] = game_state_find_object(gs, game_state_get_player(gs, i)->har_obj_id);
+    }
+    out->valid = scene_is_arena(gs->sc) && har_objs[0] != NULL && har_objs[1] != NULL;
+    if(!out->valid) {
+        return;
+    }
+    out->hidden = gs->hide_ui;
+    for(int i = 0; i < 2; i++) {
+        const har *h = object_get_userdata(har_objs[i]);
+        game_player *player = game_state_get_player(gs, i);
+        out->players[i].health = (float)clamp(h->health, 0, h->health_max) / (float)h->health_max;
+        float en = 0.0f;
+        if((float)h->endurance >= 0) {
+            en = clampf(((float)h->endurance_max - (float)h->endurance) / (float)h->endurance_max, 0.0f, 1.0f);
+        }
+        out->players[i].endurance = en;
+        out->players[i].flash = en * 100 < 50;
+        out->players[i].show_name = arena_hud_names(gs->sc, i, &out->players[i].name, &out->players[i].har);
+        out->players[i].show_total = game_player_get_selectable(player) != 0;
+        chr_score *score = game_player_get_score(player);
+        out->players[i].total = chr_score_total_text(score);
+        chr_score_text_view views[SNAP_HUD_MAX_TEXTS];
+        out->players[i].text_count = chr_score_visible_texts(score, views, SNAP_HUD_MAX_TEXTS);
+        for(int t = 0; t < out->players[i].text_count; t++) {
+            out->players[i].texts[t] = text_c(views[t].text);
+            out->players[i].text_x[t] = views[t].x;
+            out->players[i].text_y[t] = views[t].y;
+        }
     }
 }
 

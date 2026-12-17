@@ -61,7 +61,7 @@ Each phase ends with an **exit gate**. A phase isn't started until the previous 
 
 ### Phase 10: Modern HUD
 - Screen-space HUD with SDF fonts, animated bars in presentation time, round/announcer graphics, menu reskin path.
-- **Exit gate:** HUD values match the simulation every tick (automated check against the snapshot).
+- **Exit gate:** HUD values match the simulation every tick (automated check against the snapshot). *(Done: see [doc 21](21-phase10-results.md). Bars, damage trail, SDF letters from the OMF font and a pack theme; `--hud-check` in every REC and rollback test. Round tokens, portraits and announcements stay sprites, menus stay classic.)*
 
 ### Phase 11: Art integration (per robot, per arena) — by your artists
 - The pipeline, validator and in-game viewer support artist iteration; one HAR goes end to end first as a pilot.

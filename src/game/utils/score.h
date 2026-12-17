@@ -49,6 +49,23 @@ unsigned int chr_score_get_num_texts(chr_score *score);
 void chr_score_free(chr_score *score);
 void chr_score_tick(chr_score *score);
 void chr_score_render(chr_score *score, bool render_total_points, video_anchor anchor);
+
+#define CHR_SCORE_MAX_VISIBLE_TEXTS 8
+
+/** @brief A score text as the HUD shows it this tick: flying from where it was scored to the score. */
+typedef struct chr_score_text_view {
+    const text *text;
+    int x, y;            ///< Where it is drawn, in 320x200 units
+    float anchor_amount; ///< How far it has moved to its edge of a widescreen view: 0 = playfield, 1 = edge
+} chr_score_text_view;
+
+/**
+ * @brief The score texts that are shown this tick, in drawing order (chr_score_render draws these).
+ * @return How many were written to out (at most max)
+ */
+int chr_score_visible_texts(const chr_score *score, chr_score_text_view *out, int max);
+/** @brief The total score as the HUD shows it. */
+const char *chr_score_total_text(const chr_score *score);
 int chr_score_onscreen(chr_score *score);
 float chr_score_get_difficulty_multiplier(chr_score *score);
 

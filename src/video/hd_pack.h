@@ -7,13 +7,15 @@
  * docs/hd-remaster/13-phase3-results.md. Optional `<FILE>.normal.ktx2` (normal map: R, G = x, y of the surface
  * normal, 128 = flat; y points up) and `<FILE>.emissive.ktx2` (R = how much the art glows by itself) have the same
  * layout too (docs/hd-remaster/19-phase8-results.md). Optional `parallax.tsv` lists the layers of scene backgrounds for
- * parallax (docs/hd-remaster/20-phase9-results.md). Frames are found by the fingerprint of their original image, so
+ * parallax (docs/hd-remaster/20-phase9-results.md). Optional `hud.tsv` gives the HD HUD its colours
+ * (docs/hd-remaster/21-phase10-results.md). Frames are found by the fingerprint of their original image, so
  * the renderer needs nothing but the surface it is asked to draw. Nothing here touches the simulation.
  */
 
 #ifndef HD_PACK_H
 #define HD_PACK_H
 
+#include "video/video_hud.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -120,6 +122,22 @@ typedef enum hd_ambient
 void hd_pack_configure_ambient(hd_ambient ambient);
 hd_ambient hd_pack_configured_ambient(void);
 
+/** @brief The fight HUD: false = classic (drawn into the game's picture), true = HD (Phase 10). */
+void hd_pack_configure_hud(bool hd);
+bool hd_pack_configured_hud(void);
+
+/** @brief HUD colours of a pack (hud.tsv): per colour role (video_hud_color) a top, middle and bottom colour. */
+typedef struct hd_pack_hud_theme {
+    bool set[VIDEO_HUD_COLOR_COUNT];           ///< false: the role keeps the colour of the game's palette
+    uint8_t rgba[VIDEO_HUD_COLOR_COUNT][3][4]; ///< Top, middle, bottom; not premultiplied
+    float outline;                             ///< Letter outline in font pixels; < 0 = the renderer's own
+} hd_pack_hud_theme;
+
+/** @brief The role a hud.tsv line names (frame, back, back_flash, health, endurance, trail, text, text_shadow). */
+int hd_pack_hud_role(const char *name);
+/** @brief Name of a colour role, as hud.tsv writes it. */
+const char *hd_pack_hud_role_name(int role);
+
 /**
  * @brief Open a compiled pack: read and check atlas.tsv. Texture arrays are read later, on demand.
  * @return The pack, or NULL (logged) when the folder has no valid atlas.tsv.
@@ -154,6 +172,16 @@ int hd_pack_find_parallax(const hd_pack *pack, uint64_t background_fingerprint, 
 
 /** @brief Number of backgrounds with parallax layers. */
 int hd_pack_parallax_count(const hd_pack *pack);
+
+/**
+ * @brief Parse hud.tsv text into a theme (exposed for tests and hdtool).
+ * @details One line per role: name, then 1 to 3 colours RRGGBB or RRGGBBAA (top, middle, bottom; fewer colours
+ *          repeat the last one). `outline` and a number in thousandths of a font pixel sets the letter outline.
+ * @return false on a malformed line; the theme is then empty (all roles from the palette).
+ */
+bool hd_pack_parse_hud_theme(hd_pack_hud_theme *theme, const char *tsv);
+/** @brief The pack's HUD theme, or NULL when it has no hud.tsv. */
+const hd_pack_hud_theme *hd_pack_hud_theme_of(const hd_pack *pack);
 
 /**
  * @brief Where a parallax layer is drawn relative to the background, when the picture is moved by move (screen shake).

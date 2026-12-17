@@ -55,6 +55,7 @@ int main(int argc, char *argv[]) {
     init_flags.bloom = -1;
     init_flags.parallax = -1;
     init_flags.ambient = -1;
+    init_flags.hud = -1;
 
 #if defined(USE_ARGTABLE)
     struct arg_lit *help = arg_lit0("h", "help", "print this help and exit");
@@ -125,6 +126,9 @@ int main(int argc, char *argv[]) {
         arg_str0(NULL, "ambient", "<off|low|high>", "OpenGL3-HD: arena ambience and hazard glow, over the setting");
     struct arg_lit *hazard_check =
         arg_lit0(NULL, "hazard-check", "Check that hazard hits happen where a hazard is drawn (regression tests)");
+    struct arg_str *hud = arg_str0(NULL, "hud", "<classic|hd>", "OpenGL3-HD: the fight HUD, whatever the setting says");
+    struct arg_lit *hud_check =
+        arg_lit0(NULL, "hud-check", "Check every tick that the HD HUD shows the game state (regression tests)");
     struct arg_file *effects_trace =
         arg_file0(NULL, "effects-trace", "<file>", "Log the effects started and cancelled (regression tests)");
     struct arg_int *rollback_test = arg_int0(NULL, "rollback-test", "<ticks>",
@@ -172,6 +176,8 @@ int main(int argc, char *argv[]) {
                         parallax,
                         ambient,
                         hazard_check,
+                        hud,
+                        hud_check,
                         effects_trace,
                         rollback_test,
                         end};
@@ -452,6 +458,17 @@ int main(int argc, char *argv[]) {
         }
     }
     init_flags.hazard_check = hazard_check->count > 0;
+    if(hud->count > 0) {
+        if(strcmp(hud->sval[0], "classic") == 0) {
+            init_flags.hud = 0;
+        } else if(strcmp(hud->sval[0], "hd") == 0) {
+            init_flags.hud = 1;
+        } else {
+            fprintf(stderr, "--hud must be classic or hd\n");
+            goto exit_0;
+        }
+    }
+    init_flags.hud_check = hud_check->count > 0;
     if(effects_trace->count > 0) {
         path_from_c(&init_flags.effects_trace, effects_trace->filename[0]);
     }

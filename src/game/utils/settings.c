@@ -90,6 +90,7 @@ const field f_video[] = {
     F_INT(settings_video, bloom, 1),
     F_INT(settings_video, parallax, 1),
     F_INT(settings_video, ambient, 1),
+    F_INT(settings_video, hud, 1),
 };
 
 const field f_sound[] = {

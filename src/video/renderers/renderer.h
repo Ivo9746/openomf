@@ -7,6 +7,7 @@
 
 #include "video/enums.h"
 #include "video/surface.h"
+#include "video/video_hud.h"
 #include "video/video_light.h"
 #include "video/video_particle.h"
 
@@ -86,6 +87,10 @@ typedef void (*draw_particles_fn)(void *ctx, const video_particle *particles, in
 typedef void (*set_lighting_fn)(void *ctx, const video_lighting *lighting);
 typedef void (*draw_soft_shadow_fn)(void *ctx, float x, float y, float half_w, float strength);
 
+// HD HUD, optional (NULL): the fight HUD of the next frame, drawn in screen resolution over everything else
+// (docs/hd-remaster/21-phase10-results.md).
+typedef void (*draw_hud_fn)(void *ctx, const video_hud *hud);
+
 struct renderer {
     get_availability_fn get_availability;
     get_description_fn get_description;
@@ -121,6 +126,7 @@ struct renderer {
     draw_particles_fn draw_particles;
     set_lighting_fn set_lighting;
     draw_soft_shadow_fn draw_soft_shadow;
+    draw_hud_fn draw_hud;
 
     bool hd_presentation; ///< Wants the engine's HD presentation options (snapshot interpolation)
 

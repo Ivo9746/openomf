@@ -26,5 +26,9 @@ int arena_is_over(scene *sc);
 int arena_get_wall_slam_tolerance(game_state *gs);
 void arena_activate_secret(scene *scene);
 bool arena_secret_activated(const scene *scene);
+/** @brief Whether the arena's pause menu is open. */
+bool arena_menu_visible(scene *scene);
+/** @brief The pilot and HAR name the HUD shows for a player; false (and NULL names) when it shows none. */
+bool arena_hud_names(scene *scene, int player, const char **name, const char **har);
 
 #endif // ARENA_H

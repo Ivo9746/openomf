@@ -44,6 +44,7 @@
 #include "video/renderers/opengl3/helpers/remaps.h"
 #include "video/renderers/opengl3/helpers/render_target.h"
 #include "video/renderers/opengl3/helpers/shaders.h"
+#include "video/renderers/opengl3/helpers/texture.h"
 #include "video/renderers/opengl3/helpers/texture_atlas.h"
 #include "video/renderers/opengl3/helpers/vao.h"
 #include "video/renderers/opengl3/helpers/vbo.h"
@@ -79,6 +80,7 @@
 #define TEX_UNIT_MATERIAL 13
 #define TEX_UNIT_SCENE 14
 #define TEX_UNIT_BLOOM 15 // all bloom levels: the one that is read is bound before each pass (16 units in all)
+#define TEX_UNIT_HUD_FONT TEX_UNIT_BLOOM // the HUD pass comes after bloom and binds its font before it draws
 #define BLOOM_LEVELS 5
 #define SOFT_SHADOW_FLATNESS 0.25f // half height of a soft shadow, as a part of its half width
 // params.y bits of an instance (besides the flip mode and has-colormask, see hd_sprite.frag)
@@ -110,6 +112,18 @@ typedef struct hd_instance {
     GLint params[4]; // layer, flip mode | has colormask << 2, transparent index, options
     GLint pal[4];    // palette offset, palette limit, remap row, opacity
 } hd_instance;
+
+// One rectangle, or half of one (two colours of its three), or a letter of the HUD: an instance of hd_hud.vert
+typedef struct hud_quad {
+    GLfloat rect[4];   // view units: x, y, width, height
+    GLfloat uv[4];     // letters: cell in the font's distance field, in texels
+    GLfloat top[4];    // premultiplied
+    GLfloat bottom[4]; // premultiplied; letters: outline
+    GLfloat params[4]; // kind, outline width (texels), spread (texels), unused
+} hud_quad;
+
+#define MAX_HUD_QUADS (2 * VIDEO_HUD_MAX_ITEMS)
+#define HUD_OUTLINE_DEFAULT 0.4f // font pixels of outline around HUD letters
 
 typedef struct hd_run {
     int start;
@@ -166,6 +180,18 @@ typedef struct gl3_hd_context {
     int fx_count;
     bool fx_drawn; // the particle layer has something this frame
 
+    // HD HUD: set by draw_hud() for one frame, drawn over the finished picture
+    video_hud_item hud_items[VIDEO_HUD_MAX_ITEMS];
+    int hud_count;
+    const video_hud_font *hud_font;
+    uint32_t hud_font_id; // font in hud_font_tex
+    GLuint hud_font_tex;
+    GLfloat hud_font_size[2];
+    hud_quad hud_quads[MAX_HUD_QUADS];
+    GLuint hud_vbo;
+    GLuint hud_vao;
+    vga_palette live_palette; // the palette as it is shown (fades included), for the HUD's colours
+
     // Lighting and bloom: set by set_lighting() for one frame
     video_lighting lighting;
     bool lighting_set;
@@ -215,6 +241,7 @@ typedef struct gl3_hd_context {
     GLuint bloom_down_prog_id;
     GLuint bloom_up_prog_id;
     GLuint final_prog_id;
+    GLuint hud_prog_id;
 
     video_screenshot_signal screenshot_cb;
 
@@ -489,6 +516,24 @@ static void create_particle_buffer(gl3_hd_context *ctx) {
     }
 }
 
+#define HUD_FIELD(field) ((const void *)(uintptr_t)offsetof(hud_quad, field))
+
+static void create_hud_buffer(gl3_hd_context *ctx) {
+    ctx->hud_vbo = vbo_create(sizeof(ctx->hud_quads));
+    ctx->hud_vao = vao_create();
+    bindings_bind_vbo(ctx->hud_vbo);
+    const GLsizei stride = sizeof(hud_quad);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, stride, HUD_FIELD(rect));
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride, HUD_FIELD(uv));
+    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, stride, HUD_FIELD(top));
+    glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, HUD_FIELD(bottom));
+    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, stride, HUD_FIELD(params));
+    for(GLuint i = 0; i < 5; i++) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribDivisor(i, 1);
+    }
+}
+
 static void create_instance_buffer(gl3_hd_context *ctx) {
     ctx->instance_vbo = vbo_create(sizeof(ctx->instances));
     ctx->instance_vao = vao_create();
@@ -529,6 +574,9 @@ static void bind_view_uniforms(const gl3_hd_context *ctx) {
     bind_uniform_1i(ctx->sprite_prog_id, "origin_x", ctx->view_e);
     activate_program(ctx->fx_prog_id);
     bind_uniform_4fv(ctx->fx_prog_id, "projection", view_matrix);
+    activate_program(ctx->hud_prog_id);
+    bind_uniform_4fv(ctx->hud_prog_id, "projection", view_matrix);
+    bind_uniform_1i(ctx->hud_prog_id, "font", TEX_UNIT_HUD_FONT);
 }
 
 static void bind_program_uniforms(const gl3_hd_context *ctx) {
@@ -623,7 +671,7 @@ static void delete_programs(gl3_hd_context *ctx) {
     GLuint *programs[] = {&ctx->palette_prog_id,  &ctx->rgba_prog_id,  &ctx->plain_prog_id,
                           &ctx->sprite_prog_id,   &ctx->post_prog_id,  &ctx->debug_atlas_prog_id,
                           &ctx->fx_prog_id,       &ctx->scene_prog_id, &ctx->bloom_down_prog_id,
-                          &ctx->bloom_up_prog_id, &ctx->final_prog_id};
+                          &ctx->bloom_up_prog_id, &ctx->final_prog_id, &ctx->hud_prog_id};
     for(unsigned i = 0; i < sizeof(programs) / sizeof(programs[0]); i++) {
         if(*programs[i] != 0) {
             delete_program(*programs[i]);
@@ -643,7 +691,8 @@ static bool create_programs(gl3_hd_context *ctx) {
            create_program(&ctx->scene_prog_id, "hd_post.vert", "hd_scene.frag") &&
            create_program(&ctx->bloom_down_prog_id, "hd_post.vert", "hd_bloom_down.frag") &&
            create_program(&ctx->bloom_up_prog_id, "hd_post.vert", "hd_bloom_up.frag") &&
-           create_program(&ctx->final_prog_id, "hd_post.vert", "hd_final.frag");
+           create_program(&ctx->final_prog_id, "hd_post.vert", "hd_final.frag") &&
+           create_program(&ctx->hud_prog_id, "hd_hud.vert", "hd_hud.frag");
 }
 
 static bool setup_context(void *userdata, int window_w, int window_h, bool fullscreen, bool vsync, int aspect,
@@ -698,6 +747,7 @@ static bool setup_context(void *userdata, int window_w, int window_h, bool fulls
     create_classic_targets(ctx);
     create_instance_buffer(ctx);
     create_particle_buffer(ctx);
+    create_hud_buffer(ctx);
     ctx->empty_array = create_array(1, 1, NULL);
     bind_array(TEX_UNIT_HD_NORMAL, ctx->empty_array);
     bind_array(TEX_UNIT_HD_EMISSIVE, ctx->empty_array);
@@ -789,6 +839,12 @@ static void close_context(void *userdata) {
     vao_free(ctx->instance_vao);
     vbo_free(ctx->fx_vbo);
     vao_free(ctx->fx_vao);
+    vbo_free(ctx->hud_vbo);
+    vao_free(ctx->hud_vao);
+    if(ctx->hud_font_tex != 0) {
+        texture_free(TEX_UNIT_HUD_FONT, ctx->hud_font_tex);
+        ctx->hud_font_tex = 0;
+    }
     render_target_free(&ctx->fx_target);
     render_target_free(&ctx->hd_target);
     render_target_free(&ctx->material_target);
@@ -1042,6 +1098,14 @@ static void draw_particles(void *userdata, const video_particle *particles, int 
 
 // A soft contact shadow: an instance of the HD layer only (the classic image has no shadow there), so that what is
 // drawn after it covers it.
+static void draw_hud(void *userdata, const video_hud *hud) {
+    gl3_hd_context *ctx = userdata;
+    const int count = hud->count < VIDEO_HUD_MAX_ITEMS ? hud->count : VIDEO_HUD_MAX_ITEMS;
+    memcpy(ctx->hud_items, hud->items, sizeof(video_hud_item) * (size_t)count);
+    ctx->hud_count = count;
+    ctx->hud_font = hud->font;
+}
+
 static void draw_soft_shadow(void *userdata, float x, float y, float half_w, float strength) {
     gl3_hd_context *ctx = userdata;
     if(ctx->instance_count >= MAX_INSTANCES || ctx->run_count >= MAX_RUNS || half_w <= 0.0f || strength <= 0.0f) {
@@ -1078,6 +1142,7 @@ static void render_prepare(void *userdata, const unsigned framebuffer_options) {
     object_array_prepare(ctx->objects);
     reset_draws(ctx);
     ctx->fx_count = 0;
+    ctx->hud_count = 0;
     ctx->lighting_set = false;
     activate_program(ctx->rgba_prog_id);
     bind_uniform_1u(ctx->rgba_prog_id, "framebuffer_options", framebuffer_options);
@@ -1146,6 +1211,7 @@ static inline void flush_palettes(gl3_hd_context *ctx) {
     vga_palette *pal;
     if(vga_state_is_palette_dirty(&pal, &first, &last)) {
         gl_palette_update(ctx->palette, pal, first, last);
+        memcpy(&ctx->live_palette, pal, sizeof(vga_palette));
         vga_state_mark_palette_flushed();
     }
     const vga_palette *base = vga_state_get_base_palette();
@@ -1468,6 +1534,183 @@ static void finish_onscreen(gl3_hd_context *ctx) {
     glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// HD HUD
+
+// The classic HUD's colours of a role: top, middle, bottom (progressbar.c, score.c, arena.c).
+static const uint8_t hud_palette_colors[VIDEO_HUD_COLOR_COUNT][3] = {
+    {0xB9, 0xB9, 0xBE}, // frame: light top left, dark bottom right
+    {0xF9, 0xF9, 0xF9}, // back
+    {0xBE, 0xBE, 0xBE}, // back, flashing
+    {0xB7, 0xF6, 0xB4}, // health
+    {0xE2, 0xF8, 0xE0}, // endurance
+    {0xB7, 0xB7, 0xB7}, // trail: made lighter below
+    {0xE7, 0xE7, 0xE7}, // text
+    {0xF8, 0xF8, 0xF8}, // text shadow
+};
+
+static float color_level(const vga_color *c) {
+    return 0.299f * (float)c->r + 0.587f * (float)c->g + 0.114f * (float)c->b;
+}
+
+// How bright the palette shows a colour now against the base palette: fades dim the theme's colours as well.
+static float hud_fade(const gl3_hd_context *ctx, uint8_t index) {
+    const vga_palette *base = vga_state_get_base_palette();
+    const float base_level = color_level(&base->colors[index]);
+    if(base_level <= 0.0f) {
+        return 1.0f;
+    }
+    return clampf(color_level(&ctx->live_palette.colors[index]) / base_level, 0.0f, 1.5f);
+}
+
+// Premultiplied colours of a role, from the pack's theme or the palette as shown.
+static void hud_role_colors(const gl3_hd_context *ctx, int role, GLfloat out[3][4]) {
+    const hd_pack_hud_theme *theme = hd_pack_hud_theme_of(ctx->pack);
+    const float fade = hud_fade(ctx, hud_palette_colors[role][0]);
+    for(int i = 0; i < 3; i++) {
+        float r, g, b, a = 1.0f;
+        if(theme != NULL && theme->set[role]) {
+            r = theme->rgba[role][i][0] / 255.0f * fade;
+            g = theme->rgba[role][i][1] / 255.0f * fade;
+            b = theme->rgba[role][i][2] / 255.0f * fade;
+            a = theme->rgba[role][i][3] / 255.0f;
+        } else {
+            const vga_color *pc = &ctx->live_palette.colors[hud_palette_colors[role][i]];
+            r = pc->r / 255.0f;
+            g = pc->g / 255.0f;
+            b = pc->b / 255.0f;
+            if(role == VIDEO_HUD_TRAIL) {
+                // Halfway to white, as bright as the palette is now
+                r = r + (fade - r) * 0.5f;
+                g = g + (fade - g) * 0.5f;
+                b = b + (fade - b) * 0.5f;
+                a = 0.9f;
+            }
+        }
+        out[i][0] = clampf(r, 0.0f, 1.0f) * a;
+        out[i][1] = clampf(g, 0.0f, 1.0f) * a;
+        out[i][2] = clampf(b, 0.0f, 1.0f) * a;
+        out[i][3] = a;
+    }
+}
+
+static void upload_hud_font(gl3_hd_context *ctx) {
+    const video_hud_font *font = ctx->hud_font;
+    if(font == NULL || font->texels == NULL || font->id == ctx->hud_font_id) {
+        return;
+    }
+    if(ctx->hud_font_tex != 0) {
+        texture_free(TEX_UNIT_HUD_FONT, ctx->hud_font_tex);
+    }
+    ctx->hud_font_tex =
+        texture_create(TEX_UNIT_HUD_FONT, font->atlas_w, font->atlas_h, GL_R8, GL_RED, GL_UNSIGNED_BYTE, GL_LINEAR);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    texture_update(TEX_UNIT_HUD_FONT, ctx->hud_font_tex, 0, 0, font->atlas_w, font->atlas_h, GL_RED, GL_UNSIGNED_BYTE,
+                   font->texels);
+    ctx->hud_font_id = font->id;
+    ctx->hud_font_size[0] = (GLfloat)font->atlas_w;
+    ctx->hud_font_size[1] = (GLfloat)font->atlas_h;
+}
+
+static void set_quad(hud_quad *q, float x, float y, float w, float h, const GLfloat top[4], const GLfloat bottom[4]) {
+    q->rect[0] = x;
+    q->rect[1] = y;
+    q->rect[2] = w;
+    q->rect[3] = h;
+    memset(q->uv, 0, sizeof(q->uv));
+    memcpy(q->top, top, sizeof(q->top));
+    memcpy(q->bottom, bottom, sizeof(q->bottom));
+    memset(q->params, 0, sizeof(q->params));
+}
+
+static int build_hud_quads(gl3_hd_context *ctx) {
+    GLfloat colors[VIDEO_HUD_COLOR_COUNT][3][4];
+    for(int role = 0; role < VIDEO_HUD_COLOR_COUNT; role++) {
+        hud_role_colors(ctx, role, colors[role]);
+    }
+    const hd_pack_hud_theme *theme = hd_pack_hud_theme_of(ctx->pack);
+    const float outline_px = theme != NULL && theme->outline >= 0.0f ? theme->outline : HUD_OUTLINE_DEFAULT;
+    const video_hud_font *font = ctx->hud_font_tex != 0 ? ctx->hud_font : NULL;
+    int n = 0;
+    for(int i = 0; i < ctx->hud_count && n + 2 <= MAX_HUD_QUADS; i++) {
+        const video_hud_item *item = &ctx->hud_items[i];
+        if(item->color >= VIDEO_HUD_COLOR_COUNT) {
+            continue;
+        }
+        float x = item->x;
+        const float edge = (float)ctx->view_e * clampf(item->anchor_amount, 0.0f, 1.0f);
+        if(item->anchor == VIDEO_ANCHOR_LEFT) {
+            x -= edge;
+        } else if(item->anchor == VIDEO_ANCHOR_RIGHT) {
+            x += edge;
+        }
+        GLfloat(*c)[4] = colors[item->color];
+        const float alpha = clampf(item->alpha, 0.0f, 1.0f);
+        if(item->kind == VIDEO_HUD_GLYPH) {
+            if(font == NULL || item->glyph >= font->count) {
+                continue;
+            }
+            // The cell with its border of distance field: a font pixel is a unit here
+            const float pad = (float)font->pad * item->w / (float)font->glyph_w;
+            hud_quad *q = &ctx->hud_quads[n++];
+            GLfloat fill[4], rim[4];
+            for(int k = 0; k < 4; k++) {
+                fill[k] = c[1][k] * alpha;
+                rim[k] = colors[VIDEO_HUD_TEXT_SHADOW][1][k] * alpha;
+            }
+            set_quad(q, x - pad, item->y - pad, item->w + 2 * pad, item->h + 2 * pad, fill, rim);
+            q->uv[0] = (GLfloat)((item->glyph % font->cols) * font->cell_w);
+            q->uv[1] = (GLfloat)((item->glyph / font->cols) * font->cell_h);
+            q->uv[2] = (GLfloat)font->cell_w;
+            q->uv[3] = (GLfloat)font->cell_h;
+            q->params[0] = 1.0f;
+            q->params[1] = outline_px * (GLfloat)font->scale;
+            q->params[2] = font->spread;
+        } else {
+            // Two halves: top to middle colour, then middle to bottom
+            GLfloat cc[3][4];
+            for(int j = 0; j < 3; j++) {
+                for(int k = 0; k < 4; k++) {
+                    cc[j][k] = c[j][k] * alpha;
+                }
+            }
+            const float half = item->h * 0.5f;
+            set_quad(&ctx->hud_quads[n++], x, item->y, item->w, half, cc[0], cc[1]);
+            set_quad(&ctx->hud_quads[n++], x, item->y + half, item->w, item->h - half, cc[1], cc[2]);
+        }
+    }
+    return n;
+}
+
+// The HUD over the finished picture: in the game's viewport without screen shake, in screen resolution.
+static void draw_hud_layer(gl3_hd_context *ctx) {
+    if(ctx->hud_count == 0) {
+        return;
+    }
+    upload_hud_font(ctx);
+    const int count = build_hud_quads(ctx);
+    if(count == 0) {
+        return;
+    }
+    render_target_deactivate();
+    const irect viewport = game_viewport(ctx);
+    glViewport(viewport.x, viewport.y, viewport.w, viewport.h);
+    vao_use(ctx->hud_vao);
+    bindings_bind_vbo(ctx->hud_vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(ctx->hud_quads), NULL, GL_STREAM_DRAW);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(count * sizeof(hud_quad)), ctx->hud_quads);
+    activate_program(ctx->hud_prog_id);
+    if(ctx->hud_font_tex != 0) {
+        bindings_bind_tex(TEX_UNIT_HUD_FONT, ctx->hud_font_tex);
+        bind_uniform_2f(ctx->hud_prog_id, "font_size", ctx->hud_font_size[0], ctx->hud_font_size[1]);
+    }
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
+    glDisable(GL_BLEND);
+}
+
 static void render_finish(void *userdata) {
     gl3_hd_context *ctx = userdata;
     ctx->frame++;
@@ -1492,6 +1735,7 @@ static void render_finish(void *userdata) {
         } else {
             finish_onscreen(ctx);
         }
+        draw_hud_layer(ctx);
     }
 
     if(ctx->screenshot_cb) {
@@ -1597,5 +1841,6 @@ void gl3_hd_renderer_set_callbacks(renderer *r) {
     r->draw_particles = draw_particles;
     r->set_lighting = set_lighting;
     r->draw_soft_shadow = draw_soft_shadow;
+    r->draw_hud = draw_hud;
     r->hd_presentation = true;
 }

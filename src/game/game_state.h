@@ -29,6 +29,28 @@ int game_state_create(game_state *gs, const engine_init_flags *init_flags);
 void game_state_free(game_state *gs);
 bool game_state_handle_event(game_state *gs, SDL_Event *event);
 void game_state_build_snapshot(game_state *gs, render_snapshot *snapshot);
+
+/** @brief What the classic HUD shows this tick, read from the game state itself (--hud-check). */
+typedef struct game_state_hud_truth {
+    bool valid;  ///< A fight with both HARs
+    bool hidden; ///< --hide-ui, the visual debugger
+    struct {
+        float health;    ///< Health bar fill, 0..1
+        float endurance; ///< Endurance bar fill, 0..1
+        bool flash;      ///< Endurance bar flashing
+        bool show_name;
+        const char *name;
+        const char *har;
+        bool show_total;
+        const char *total;
+        int text_count;
+        const char *texts[SNAP_HUD_MAX_TEXTS];
+        int text_x[SNAP_HUD_MAX_TEXTS];
+        int text_y[SNAP_HUD_MAX_TEXTS];
+    } players[2];
+} game_state_hud_truth;
+
+void game_state_hud_truth_of(game_state *gs, game_state_hud_truth *out);
 void game_state_render(game_state *gs);
 void game_state_render_snapshot(game_state *gs, const render_snapshot *snapshot);
 unsigned game_state_get_framebuffer_options(game_state *gs);

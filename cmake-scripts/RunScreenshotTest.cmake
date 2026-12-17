@@ -8,8 +8,8 @@
 # RENDERER (default OpenGL3) and GAME_ARGS run another renderer against the same or other golden images.
 # DIFFERENT_FROM: at least one capture must differ from the image of the same name there (a test of an option
 # that changes the picture, such as interpolation, must not pass by drawing the plain frames).
-# The HD effects (particles, screen shake v2, lighting, soft shadows, bloom, parallax, arena ambience) are off unless
-# GAME_ARGS sets them:
+# The HD effects (particles, screen shake v2, lighting, soft shadows, bloom, parallax, arena ambience) are off and the
+# HUD is classic unless GAME_ARGS sets them:
 # golden images show the classic presentation, and a test of the effects asks for them.
 # Set OMF_UPDATE_GOLDENS=1 to (re)write the golden images instead of comparing.
 
@@ -61,6 +61,9 @@ if(NOT "${GAME_ARGS}" MATCHES "--parallax")
 endif()
 if(NOT "${GAME_ARGS}" MATCHES "--ambient")
     list(APPEND _shot_args "--ambient=off")
+endif()
+if(NOT "${GAME_ARGS}" MATCHES "--hud")
+    list(APPEND _shot_args "--hud=classic")
 endif()
 foreach(_tick ${TICKS})
     list(APPEND _shot_args "--screenshot-at=${_tick}")

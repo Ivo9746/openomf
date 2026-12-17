@@ -11,6 +11,7 @@ game is drawn, with the OpenGL3-HD renderer:
   - arena light, soft shadows and glow
   - embers, sparks, dust and sand in the arenas, and glowing hazards
   - parallax backgrounds, where an HD pack has background layers
+  - a sharp HUD at your screen's resolution, in the corners of widescreen
   - HD art from an HD pack, where a pack has it (no HD art is included yet)
 
 The original game data (One Must Fall 2097, released as freeware) is included.
@@ -21,8 +22,8 @@ First start
 The game starts with the OpenGL3-HD renderer in a window that fits your screen. If your graphics card cannot run it,
 the game uses the classic OpenGL3 renderer instead. Both need OpenGL 3.3.
 
-The HD options are in CONFIGURATION > HD OPTIONS: HD ART, WIDESCREEN and SMOOTH MOTION. HD OPTIONS > EFFECTS has
-PARTICLES, SHAKE, LIGHTING, SHADOWS, BLOOM, PARALLAX and AMBIENT.
+The HD options are in CONFIGURATION > HD OPTIONS: HD ART, WIDESCREEN, SMOOTH MOTION and HUD (CLASSIC or HD).
+HD OPTIONS > EFFECTS has PARTICLES, SHAKE, LIGHTING, SHADOWS, BLOOM, PARALLAX and AMBIENT.
 The renderer (API: OpenGL3-HD or the classic OpenGL3), the window size (RES) and FULLSCREEN are in
 CONFIGURATION > VIDEO OPTIONS.
 

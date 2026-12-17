@@ -51,6 +51,8 @@ typedef struct engine_init_flags {
     int parallax;           // --parallax: 0 off, 1 on over the setting, -1 = setting
     int ambient;            // --ambient: hd_ambient over the setting, -1 = setting
     bool hazard_check;      // --hazard-check: check that hazard hits happen where a hazard is drawn (tests)
+    int hud;                // --hud: 0 classic, 1 HD over the setting, -1 = setting
+    bool hud_check;         // --hud-check: check every tick that the HD HUD shows the game state (tests)
     path effects_trace;     // --effects-trace: log of the effects started and cancelled (tests)
     int rollback_test;      // --rollback-test: every this many ticks, go back as many and run them again (tests)
 } engine_init_flags;

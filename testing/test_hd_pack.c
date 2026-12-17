@@ -217,6 +217,54 @@ static void test_phase9_configuration(void) {
     CU_ASSERT_EQUAL(hd_pack_configured_ambient(), HD_AMBIENT_OFF);
 }
 
+// hud.tsv: per role one to three colours, RGB or RGBA; the outline in thousandths of a font pixel.
+static void test_parse_hud_theme(void) {
+    hd_pack_hud_theme theme;
+    CU_ASSERT_TRUE(hd_pack_parse_hud_theme(&theme, "# role\ttop\tmiddle\tbottom\r\n"
+                                                   "health\tFF0000\t00FF0080\t0000ff\r\n"
+                                                   "trail\tFFFFFF80\n"
+                                                   "text\t102030\t405060\n"
+                                                   "outline\t250\n"));
+    CU_ASSERT_TRUE(theme.set[VIDEO_HUD_HEALTH]);
+    CU_ASSERT_TRUE(theme.set[VIDEO_HUD_TRAIL]);
+    CU_ASSERT_TRUE(theme.set[VIDEO_HUD_TEXT]);
+    CU_ASSERT_FALSE(theme.set[VIDEO_HUD_FRAME]);
+    CU_ASSERT_EQUAL(theme.rgba[VIDEO_HUD_HEALTH][0][0], 255);
+    CU_ASSERT_EQUAL(theme.rgba[VIDEO_HUD_HEALTH][0][3], 255);
+    CU_ASSERT_EQUAL(theme.rgba[VIDEO_HUD_HEALTH][1][1], 255);
+    CU_ASSERT_EQUAL(theme.rgba[VIDEO_HUD_HEALTH][1][3], 0x80);
+    CU_ASSERT_EQUAL(theme.rgba[VIDEO_HUD_HEALTH][2][2], 255);
+    // Fewer colours repeat the last one
+    CU_ASSERT_EQUAL(theme.rgba[VIDEO_HUD_TRAIL][2][3], 0x80);
+    CU_ASSERT_EQUAL(theme.rgba[VIDEO_HUD_TEXT][2][0], 0x40);
+    CU_ASSERT_DOUBLE_EQUAL(theme.outline, 0.25, 1e-6);
+
+    // No outline line: the renderer's own
+    CU_ASSERT_TRUE(hd_pack_parse_hud_theme(&theme, "frame\t000000\n"));
+    CU_ASSERT_TRUE(theme.outline < 0.0f);
+
+    for(int i = 0; i < VIDEO_HUD_COLOR_COUNT; i++) {
+        CU_ASSERT_EQUAL(hd_pack_hud_role(hd_pack_hud_role_name(i)), i);
+    }
+    CU_ASSERT_EQUAL(hd_pack_hud_role("shield"), -1);
+
+    const char *bad[] = {"shield\tFF0000\n", "health\n",        "health\tFF00\n",       "health\tGG0000\n",
+                         "outline\t-5\n",    "outline\t3000\n", "health\t1\t2\t3\t4\n", "outline\t100\t1\n"};
+    for(unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CU_ASSERT_FALSE(hd_pack_parse_hud_theme(&theme, bad[i]));
+        CU_ASSERT_FALSE(theme.set[VIDEO_HUD_HEALTH]); // nothing is kept of a malformed theme
+    }
+}
+
+static void test_hud_configuration(void) {
+    const bool before = hd_pack_configured_hud();
+    hd_pack_configure_hud(true);
+    CU_ASSERT_TRUE(hd_pack_configured_hud());
+    hd_pack_configure_hud(false);
+    CU_ASSERT_FALSE(hd_pack_configured_hud());
+    hd_pack_configure_hud(before);
+}
+
 void hd_pack_test_suite(CU_pSuite suite) {
     ADD_TEST("Test atlas index parsing", test_parse_index);
     ADD_TEST("Test malformed atlas index lines are rejected", test_reject_malformed_index);
@@ -226,4 +274,6 @@ void hd_pack_test_suite(CU_pSuite suite) {
     ADD_TEST("Test malformed parallax lines are rejected", test_reject_malformed_parallax);
     ADD_TEST("Test parallax layers move by depth, the playfield not at all", test_parallax_shift);
     ADD_TEST("Test parallax and ambience configuration", test_phase9_configuration);
+    ADD_TEST("Test HUD theme parsing", test_parse_hud_theme);
+    ADD_TEST("Test HUD configuration", test_hud_configuration);
 }

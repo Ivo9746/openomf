@@ -3,14 +3,15 @@
  *
  *   hdtool inventory   <resource dir> <out.tsv>
  *   hdtool export      <resource dir> <out dir>
- *   hdtool placeholder <resource dir> <pack dir> [scale] [--normals] [--parallax]
+ *   hdtool placeholder <resource dir> <pack dir> [scale] [--normals] [--parallax] [--hud]
  *   hdtool validate    <resource dir> <pack dir> [report.txt]
  *   hdtool check-keys  <resource dir>
  *   hdtool pack        <resource dir> <pack dir> <out dir> [file...]   (file: e.g. FIGHTR0 or ARENA0.BK; none: all)
  *
  * The HD pack format is described in docs/hd-remaster/13-phase3-results.md; parallax layers of scene backgrounds
  * (parallax/<SCENE>/layers.tsv and its images, compiled to PLX-<SCENE>.ktx2 and parallax.tsv) in
- * docs/hd-remaster/20-phase9-results.md.
+ * docs/hd-remaster/20-phase9-results.md; the HUD theme (hud.tsv, copied into the compiled pack) in
+ * docs/hd-remaster/21-phase10-results.md.
  */
 #include "inventory.h"
 #include "formats/af.h"
@@ -28,6 +29,7 @@
 #include "utils/png_writer.h"
 #include "utils/scale2x.h"
 #include "utils/str.h"
+#include "video/hd_pack.h"
 #include <confuse.h>
 #include <math.h>
 #include <png.h>
@@ -535,6 +537,63 @@ static int list_parallax_scenes(const char *pack_dir, char (*names)[16], int max
     return n;
 }
 
+// The HD HUD's theme (hud.tsv): one line per colour role, see hd_pack_parse_hud_theme(). The placeholder's is meant
+// to be seen: green health, amber endurance, light frames.
+static const char *placeholder_hud_theme =
+    "# HUD theme of the placeholder pack (hdtool placeholder --hud): role, top, middle and bottom colour (RRGGBB or\n"
+    "# RRGGBBAA), or the letters' outline in thousandths of a font pixel\n"
+    "frame\tF0F0F0\tA0A0A0\t404040\n"
+    "back\t102018E0\n"
+    "back_flash\t603010E0\n"
+    "health\tB0FF60\t40C040\t107020\n"
+    "endurance\tFFE070\tE0A020\t805010\n"
+    "trail\tFFFFFFC0\n"
+    "text\tFFFFFF\n"
+    "text_shadow\t102030\n"
+    "outline\t500\n";
+
+static int placeholder_hud(const char *pack_dir) {
+    char file[1024];
+    path_printf(file, sizeof(file), "%s/hud.tsv", pack_dir);
+    FILE *out = fopen(file, "wb");
+    if(out == NULL) {
+        fprintf(stderr, "hdtool: cannot write %s\n", file);
+        return 2;
+    }
+    fputs(placeholder_hud_theme, out);
+    fclose(out);
+    printf("hdtool: wrote a HUD theme to %s\n", file);
+    return 0;
+}
+
+// Read a pack's hud.tsv. Returns 0 if there is none, 1 if it is valid (text set; free it), -1 if it is malformed.
+static int read_hud_theme(const char *pack_dir, char **text) {
+    char file[1024];
+    path_printf(file, sizeof(file), "%s/hud.tsv", pack_dir);
+    *text = NULL;
+    FILE *in = fopen(file, "rb");
+    if(in == NULL) {
+        return 0;
+    }
+    fseek(in, 0, SEEK_END);
+    const long len = ftell(in);
+    fseek(in, 0, SEEK_SET);
+    if(len < 0 || len > 65536) {
+        fclose(in);
+        return -1;
+    }
+    char *buf = calloc((size_t)len + 1, 1);
+    const size_t got = fread(buf, 1, (size_t)len, in);
+    fclose(in);
+    hd_pack_hud_theme theme;
+    if(got != (size_t)len || !hd_pack_parse_hud_theme(&theme, buf)) {
+        free(buf);
+        return -1;
+    }
+    *text = buf;
+    return 1;
+}
+
 // Placeholder layers of the arenas: the background scaled up, cut into a far layer (all of it), a middle one (from
 // row 90 down) and the floor (from row 150 down, at the depth of the playfield), with soft edges.
 static int placeholder_parallax(const char *resource_dir, const char *pack_dir, int scale) {
@@ -1037,6 +1096,19 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
         printf("hdtool: %d backgrounds with parallax layers\n", scene_count);
     }
 
+    // HUD theme
+    char *hud_text = NULL;
+    const int hud = read_hud_theme(pack_dir, &hud_text);
+    if(hud != 0) {
+        name_set_add(&used, "hud.tsv");
+    }
+    if(hud < 0) {
+        say(&r, "  error: hud.tsv is malformed\n");
+    } else if(hud > 0) {
+        printf("hdtool: a HUD theme\n");
+    }
+    free(hud_text);
+
     qsort(used.names, (size_t)used.count, sizeof(char *), compare_strings);
     int orphans = 0;
     find_orphans(pack_dir, "", &used, &r, &orphans);
@@ -1503,6 +1575,27 @@ static int cmd_pack(const hd_inventory *inv, const char *pack_dir, const char *o
         }
         fclose(plx);
     }
+    // HUD theme: copied as it is
+    path_printf(file, sizeof(file), "%s/hud.tsv", out_dir);
+    remove(file);
+    char *hud_text = NULL;
+    const int hud = ret == 0 ? read_hud_theme(pack_dir, &hud_text) : 0;
+    if(hud < 0) {
+        fprintf(stderr, "hdtool: %s/hud.tsv is malformed\n", pack_dir);
+        ret = 2;
+    } else if(hud > 0) {
+        FILE *out = fopen(file, "wb");
+        if(out == NULL) {
+            fprintf(stderr, "hdtool: cannot write %s\n", file);
+            ret = 2;
+        } else {
+            fputs(hud_text, out);
+            fclose(out);
+            printf("hdtool: HUD theme copied to %s\n", file);
+        }
+    }
+    free(hud_text);
+
     if(ret == 0) {
         printf("hdtool: %.1f MB of RGBA8 texture arrays in %s\n", bytes / (1024.0 * 1024.0), out_dir);
     }
@@ -1650,7 +1743,7 @@ static int usage(void) {
                     "  hdtool inventory   <resource dir> <out.tsv>\n"
                     "  hdtool export      <resource dir> <out dir>\n"
                     "  hdtool placeholder <resource dir> <pack dir> [scale: 2, 4 or 8; default 4] [--normals] "
-                    "[--parallax]\n"
+                    "[--parallax] [--hud]\n"
                     "  hdtool validate    <resource dir> <pack dir> [report.txt]\n"
                     "  hdtool check-keys  <resource dir>\n"
                     "  hdtool pack        <resource dir> <pack dir> <out dir> [file...]\n");
@@ -1672,14 +1765,16 @@ int main(int argc, char *argv[]) {
         ret = cmd_inventory(&inv, argv[3]);
     } else if(strcmp(cmd, "export") == 0 && argc == 4) {
         ret = cmd_export(&inv, argv[3]);
-    } else if(strcmp(cmd, "placeholder") == 0 && argc >= 4 && argc <= 7) {
-        bool normals = false, parallax = false, args_ok = true;
+    } else if(strcmp(cmd, "placeholder") == 0 && argc >= 4 && argc <= 8) {
+        bool normals = false, parallax = false, hud = false, args_ok = true;
         int scale = 4, numbers = 0;
         for(int i = 4; i < argc; i++) {
             if(strcmp(argv[i], "--normals") == 0) {
                 normals = true;
             } else if(strcmp(argv[i], "--parallax") == 0) {
                 parallax = true;
+            } else if(strcmp(argv[i], "--hud") == 0) {
+                hud = true;
             } else {
                 scale = atoi(argv[i]);
                 args_ok = args_ok && numbers++ == 0;
@@ -1689,6 +1784,9 @@ int main(int argc, char *argv[]) {
             ret = cmd_placeholder(&inv, argv[3], scale, normals);
             if(ret == 0 && parallax) {
                 ret = placeholder_parallax(argv[2], argv[3], scale);
+            }
+            if(ret == 0 && hud) {
+                ret = placeholder_hud(argv[3]);
             }
         } else {
             ret = usage();

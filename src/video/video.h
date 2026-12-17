@@ -12,6 +12,7 @@
 
 #include "video/enums.h"
 #include "video/surface.h"
+#include "video/video_hud.h"
 #include "video/video_light.h"
 #include "video/video_particle.h"
 
@@ -169,6 +170,11 @@ bool video_has_lighting(void);
 void video_set_lighting(const video_lighting *lighting);
 /** @brief A soft contact shadow, in drawing order (see renderer.h). */
 void video_draw_soft_shadow(float x, float y, float half_w, float strength);
+
+/** @brief Whether the renderer draws the HD HUD (OpenGL3-HD). */
+bool video_has_hud(void);
+/** @brief The HD HUD of this frame; call between render_prepare and render_finish. */
+void video_draw_hud(const video_hud *hud);
 
 /**
  * @brief Render a sprite using palette remapping

@@ -10,6 +10,9 @@
 # With -DHAZARD_CHECK=<least hazard hits>, every hazard hit must happen where a hazard is drawn in that tick or the
 # one before (--hazard-check), so that the glow of hazards (docs/hd-remaster/20-phase9-results.md) is where and when
 # they hit; the REC must show hazards, and hit with them at least that often.
+# With -DHUD_CHECK=ON, every tick what the HD HUD shows must be what the game state says (--hud-check): bar fills,
+# flashing, names and score texts, at the tick and between it and the tick before
+# (docs/hd-remaster/21-phase10-results.md).
 # With an empty RESOURCE_DIR the game finds its resources itself, next to its executable: the test of an installed copy
 # (packaging/windows/test-install.ps1).
 
@@ -39,6 +42,10 @@ endif()
 if(DEFINED HAZARD_CHECK)
     set(_log_level INFO) # for the hazard check summary
     list(APPEND _extra_args --hazard-check)
+endif()
+if(HUD_CHECK)
+    set(_log_level INFO) # for the HUD check summary
+    list(APPEND _extra_args --hud-check)
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/NoControllers.cmake")
 if(RESOURCE_DIR STREQUAL "")
@@ -133,6 +140,25 @@ if(DEFINED HAZARD_CHECK)
                             "drawn in ${_hazard_ticks} ticks")
     endif()
     message(STATUS "Hazards drawn in ${_hazard_ticks} ticks; all ${_hazard_hits} hazard hits where a hazard is drawn")
+endif()
+
+if(HUD_CHECK)
+    file(STRINGS "${WORK_DIR}/state/openomf.log" _summary REGEX "HUD check: [0-9]")
+    if(NOT _summary MATCHES "HUD check: ([0-9]+) ticks with a HUD, ([0-9]+) HUDs checked, ([0-9]+) mismatches")
+        message(FATAL_ERROR "No HUD check summary in ${WORK_DIR}/state/openomf.log")
+    endif()
+    set(_hud_ticks ${CMAKE_MATCH_1})
+    set(_hud_checked ${CMAKE_MATCH_2})
+    set(_hud_mismatches ${CMAKE_MATCH_3})
+    if(NOT _hud_mismatches EQUAL 0)
+        file(STRINGS "${WORK_DIR}/state/openomf.log" _errors REGEX "HUD check: tick")
+        list(JOIN _errors "\n" _errors)
+        message(FATAL_ERROR "The HD HUD showed something else than the game state:\n${_errors}")
+    endif()
+    if(_hud_ticks EQUAL 0)
+        message(FATAL_ERROR "${REC}: no tick with a HUD was checked")
+    endif()
+    message(STATUS "HUD checked in ${_hud_ticks} ticks (${_hud_checked} HUDs): all match the game state")
 endif()
 
 if("$ENV{OMF_UPDATE_GOLDENS}" STREQUAL "1" AND NOT DEFINED MOD_PACK AND NOT DEFINED ROLLBACK AND NOT DEFINED HAZARD_CHECK)

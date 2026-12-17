@@ -44,7 +44,8 @@ function Get-FileList([string]$dir) {
 
 function Test-Contents([string]$dir) {
     foreach ($file in @("openomf.exe", "resources\openomf.bk", "resources\gamecontrollerdb.txt", "resources\FIGHTR0.AF",
-                        "resources\ARENA0.BK", "shaders\hd_post.frag", "shaders\hd_particle.frag", "LICENSE",
+                        "resources\ARENA0.BK", "shaders\hd_post.frag", "shaders\hd_particle.frag", "shaders\hd_hud.frag",
+                        "LICENSE",
                         "README-HD.txt")) {
         if (-not (Test-Path (Join-Path $dir $file))) {
             Fail "$file is missing in $dir"

@@ -25,6 +25,7 @@
 #include "game/objects/har.h"
 #include "game/objects/hazard.h"
 #include "game/objects/scrap.h"
+#include "game/presentation/hud_fx.h"
 #include "game/protos/object.h"
 #include "game/scenes/arena.h"
 #include "game/scenes/mechlab/har_economy.h"
@@ -175,6 +176,12 @@ void arena_speed_slide(component *c, void *userdata, int pos) {
     game_state_set_speed(sc->gs, pos + 5);
 }
 
+// READY, ROUND, its number, FIGHT, YOU WIN and YOU LOSE belong to the HUD: in OpenGL3-HD they are not lit by the
+// arena's light, and stay where the game puts them (presentation only, not part of the game state).
+static void announcement_is_hud(object *obj) {
+    obj->hud_anchor = VIDEO_ANCHOR_CENTER;
+}
+
 void scene_fight_anim_start(void *scenedata, void *userdata) {
     // Start FIGHT animation
     scene *sc = scenedata;
@@ -185,6 +192,7 @@ void scene_fight_anim_start(void *scenedata, void *userdata) {
     object_create(fight, gs, fight_ani->start_pos, vec2pt_create(0, 0));
     object_set_stl(fight, bk_get_stl(scene->bk_data));
     object_set_animation(fight, fight_ani);
+    announcement_is_hud(fight);
     game_state_add_object(gs, fight, RENDER_LAYER_TOP, 0, 0);
 }
 
@@ -214,6 +222,7 @@ void scene_youwin_anim_start(void *userdata) {
     object_create(youwin, gs, youwin_ani->start_pos, vec2pt_create(0, 0));
     object_set_stl(youwin, bk_get_stl(scene->bk_data));
     object_set_animation(youwin, youwin_ani);
+    announcement_is_hud(youwin);
     object_set_finish_cb(youwin, scene_youwin_anim_done);
     game_state_add_object(gs, youwin, RENDER_LAYER_MIDDLE, 0, 0);
 }
@@ -235,6 +244,7 @@ void scene_youlose_anim_start(void *userdata) {
     object_create(youlose, gs, youlose_ani->start_pos, vec2pt_create(0, 0));
     object_set_stl(youlose, bk_get_stl(scene->bk_data));
     object_set_animation(youlose, youlose_ani);
+    announcement_is_hud(youlose);
     object_set_finish_cb(youlose, scene_youlose_anim_done);
     game_state_add_object(gs, youlose, RENDER_LAYER_MIDDLE, 0, 0);
 }
@@ -426,6 +436,7 @@ static void arena_create_roundstart_anim(scene *scene) {
         object_create(ready, scene->gs, ready_ani->start_pos, vec2pt_create(0, 0));
         object_set_stl(ready, scene->bk_data->sound_translation_table);
         object_set_animation(ready, ready_ani);
+        announcement_is_hud(ready);
         object_set_finish_cb(ready, scene_ready_anim_done);
         object_set_group(ready, GROUP_ANNOUNCEMENT);
         game_state_add_object(scene->gs, ready, RENDER_LAYER_TOP, 0, 0);
@@ -436,6 +447,7 @@ static void arena_create_roundstart_anim(scene *scene) {
         object_create(round, scene->gs, round_ani->start_pos, vec2pt_create(0, 0));
         object_set_stl(round, scene->bk_data->sound_translation_table);
         object_set_animation(round, round_ani);
+        announcement_is_hud(round);
         object_set_finish_cb(round, scene_ready_anim_done);
         object_set_group(round, GROUP_ANNOUNCEMENT);
         game_state_add_object(scene->gs, round, RENDER_LAYER_TOP, 0, 0);
@@ -446,6 +458,7 @@ static void arena_create_roundstart_anim(scene *scene) {
         object_create(number, scene->gs, number_ani->start_pos, vec2pt_create(0, 0));
         object_set_stl(number, scene->bk_data->sound_translation_table);
         object_set_animation(number, number_ani);
+        announcement_is_hud(number);
         object_select_sprite(number, local->round);
         object_set_sprite_override(number, 1);
         object_set_group(number, GROUP_ANNOUNCEMENT);
@@ -1469,7 +1482,8 @@ void arena_render_overlay(scene *scene) {
         player[i] = game_state_get_player(scene->gs, i);
         obj[i] = game_state_find_object(scene->gs, game_player_get_har_obj_id(player[i]));
     }
-    if(obj[0] != NULL && obj[1] != NULL) {
+    // OpenGL3-HD can draw the HUD itself, from the render snapshot (hud_fx.h); the pause menu is still drawn here.
+    if(obj[0] != NULL && obj[1] != NULL && !hud_fx_replaces_classic()) {
         // Each player's HUD stays at that player's edge of a widescreen view (same drawing order as always).
         //  Render progress bar components
         for(int i = 0; i < 2; i++) {
@@ -1512,6 +1526,30 @@ void arena_render_overlay(scene *scene) {
     if(local->menu_visible) {
         gui_frame_render(local->game_menu);
     }
+}
+
+bool arena_menu_visible(scene *scene) {
+    if(scene == NULL || !scene_is_arena(scene)) {
+        return false;
+    }
+    const arena_local *local = scene_get_userdata(scene);
+    return local != NULL && local->menu_visible;
+}
+
+bool arena_hud_names(scene *scene, int player, const char **name, const char **har) {
+    *name = NULL;
+    *har = NULL;
+    if(!scene_is_arena(scene) || player < 0 || player > 1) {
+        return false;
+    }
+    arena_local *local = scene_get_userdata(scene);
+    if(local == NULL || local->player_name[player] == NULL ||
+       (player == 1 && game_state_get_player(scene->gs, 1)->pilot == NULL)) {
+        return false;
+    }
+    *name = text_c(local->player_name[player]);
+    *har = text_c(local->player_har[player]);
+    return true;
 }
 
 static void arena_tick_debug(scene *scene) {

@@ -189,14 +189,28 @@ void chr_score_render(chr_score *score, bool render_total_points, video_anchor a
     }
 
     // Render all texts in list to right spot
+    chr_score_text_view views[CHR_SCORE_MAX_VISIBLE_TEXTS];
+    const int count = chr_score_visible_texts(score, views, CHR_SCORE_MAX_VISIBLE_TEXTS);
+    for(int i = 0; i < count; i++) {
+        // Flying from the playfield to the score: move to the edge along the way.
+        video_set_anchor_amount(anchor, views[i].anchor_amount);
+        text_draw((text *)views[i].text, views[i].x, views[i].y);
+    }
+}
+
+int chr_score_visible_texts(const chr_score *score, chr_score_text_view *out, int max) {
     iterator it;
     score_text *t;
     int lastage = -1;
     vec2i pos;
+    int count = 0;
 
     list_iter_begin(&score->texts, &it);
     foreach(it, t) {
         if(lastage > 0 && (lastage - t->age) < SLIDER_DISTANCE) {
+            break;
+        }
+        if(count >= max) {
             break;
         }
         if(score->direction == OBJECT_FACE_RIGHT) {
@@ -204,11 +218,18 @@ void chr_score_render(chr_score *score, bool render_total_points, video_anchor a
         } else {
             pos = interpolate(vec2i_create(score->x - text_get_layout_width(t->text), score->y), t->start, t->position);
         }
-        // Flying from the playfield to the score: move to the edge along the way.
-        video_set_anchor_amount(anchor, 1.0f - t->position);
-        text_draw(t->text, pos.x, pos.y);
+        out[count].text = t->text;
+        out[count].x = pos.x;
+        out[count].y = pos.y;
+        out[count].anchor_amount = 1.0f - t->position;
+        count++;
         lastage = t->age;
     }
+    return count;
+}
+
+const char *chr_score_total_text(const chr_score *score) {
+    return text_c(score->total);
 }
 
 void chr_score_add(chr_score *score, char *text, int points, vec2i pos, float position) {

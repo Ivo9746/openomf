@@ -64,6 +64,7 @@ typedef struct {
     int bloom;         // OpenGL3-HD: hd_bloom (0 off, 1 low, 2 high)
     int parallax;      // OpenGL3-HD: background layers from the HD pack move by depth (0 off, 1 on)
     int ambient;       // OpenGL3-HD: hd_ambient, arena ambience and hazard glow (0 off, 1 low, 2 high)
+    int hud;           // OpenGL3-HD: the fight HUD (0 classic, 1 HD)
 } settings_video;
 
 typedef struct {

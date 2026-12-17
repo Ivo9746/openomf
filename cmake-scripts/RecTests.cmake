@@ -79,9 +79,10 @@ if(USE_LIBPNG AND USE_CONFUSE)
 
     # A compiled pack of every game file at 2x for the HD renderer tests (docs/hd-remaster/14-phase4-results.md), with
     # normal maps from the shape of the art for the lighting tests (docs/hd-remaster/19-phase8-results.md), and
-    # the arena backgrounds cut into parallax layers (docs/hd-remaster/20-phase9-results.md).
+    # the arena backgrounds cut into parallax layers (docs/hd-remaster/20-phase9-results.md), and a HUD theme
+    # (docs/hd-remaster/21-phase10-results.md).
     add_test(NAME "hdtool.placeholder-2x" COMMAND hdtool placeholder "${_omf_resources}" "${_hd_out}/placeholder-2x" 2
-                                                   --normals --parallax)
+                                                   --normals --parallax --hud)
     add_test(NAME "hdtool.validate-2x" COMMAND hdtool validate "${_omf_resources}" "${_hd_out}/placeholder-2x"
                                                 "${_hd_out}/placeholder-2x-report.txt")
     add_test(NAME "hdtool.pack-all" COMMAND hdtool pack "${_omf_resources}" "${_hd_out}/placeholder-2x" "${_hd_out}/atlas-2x")
@@ -115,6 +116,7 @@ foreach(_rec ${_rec_files})
             "-DPRESENTATION_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/presentation/${_rec_name}.events"
             "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/${_rec_name}"
             "-DEXPECT_FAIL=${_expect_fail}"
+            "-DHUD_CHECK=ON"
             -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunRecTest.cmake")
     set_tests_properties("rec.${_rec_name}" PROPERTIES LABELS "rec" TIMEOUT 300)
     if(_hd_pack_tests AND NOT _expect_fail)
@@ -145,6 +147,7 @@ foreach(_rec ${_rec_files})
                 "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/rollback.${_rec_name}"
                 "-DEXPECT_FAIL=OFF"
                 "-DROLLBACK=7"
+                "-DHUD_CHECK=ON"
                 -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunRecTest.cmake")
         set_tests_properties("rollback.${_rec_name}" PROPERTIES LABELS "rollback" TIMEOUT 300)
     endif()
@@ -472,6 +475,66 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
         endforeach()
     endif()
 
+    # The HD HUD (docs/hd-remaster/21-phase10-results.md): the parallax and ambience tests again with the HUD drawn by
+    # the HD renderer in the pack's HUD theme; each must differ from its image without it. Then Original+ (no pack):
+    # the HUD in the game's own colours, in 4:3 and in a 21:9 window, where it sits at the edges of the view.
+    if(TARGET hdtool)
+        foreach(_entry ${_light_recs} "POWERPLANT-WALL-SPLAT-wide 127 135 348 352")
+            string(REPLACE " " ";" _parts "${_entry}")
+            list(POP_FRONT _parts _name)
+            set(_rec_name "${_name}")
+            set(_hud_args "--parallax=on$<SEMICOLON>--ambient=high$<SEMICOLON>--hud=hd")
+            if(_name MATCHES "-wide$")
+                string(REGEX REPLACE "-wide$" "" _rec_name "${_name}")
+                set(_hud_args "${_hud_args}$<SEMICOLON>--widescreen")
+            endif()
+            add_test(NAME "shot-hud.${_name}"
+                COMMAND ${CMAKE_COMMAND}
+                    "-DOPENOMF=$<TARGET_FILE:openomf>"
+                    "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                    "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                    "-DREC=${CMAKE_SOURCE_DIR}/rectests/${_rec_name}.REC"
+                    "-DTICKS=${_parts}"
+                    "-DGOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-hud/${_name}"
+                    "-DDIFFERENT_FROM=${CMAKE_SOURCE_DIR}/rectests/screenshots-arena/${_name}"
+                    "-DTRACE_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/${_rec_name}.trace"
+                    "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-hud.${_name}"
+                    "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                    "-DRENDERER=OpenGL3-HD"
+                    "-DGAME_ARGS=--hd-pack=${CMAKE_BINARY_DIR}/hd-$<CONFIG>/atlas-2x$<SEMICOLON>--screenshot-alpha=0.5$<SEMICOLON>--particles=on$<SEMICOLON>--shake=smooth$<SEMICOLON>--lighting=on$<SEMICOLON>--shadows=soft$<SEMICOLON>--bloom=low$<SEMICOLON>${_hud_args}"
+                    -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
+            set_tests_properties("shot-hud.${_name}" PROPERTIES LABELS "shot;hd;hud" TIMEOUT 600
+                                                            FIXTURES_REQUIRED hd_pack_2x)
+        endforeach()
+    endif()
+    # The 4:3 one must differ from the Original images (the classic HUD) of the same ticks.
+    foreach(_entry "AIR-HIT-original --window=640x400" "AIR-HIT-21x9 --widescreen$<SEMICOLON>--window=840x360")
+        string(REPLACE " " ";" _parts "${_entry}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _window_args)
+        set(_hud_work "${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-hud.${_name}")
+        set(_different "-DDIFFERENT_FROM=")
+        if(_name STREQUAL "AIR-HIT-original")
+            set(_different "-DDIFFERENT_FROM=${CMAKE_SOURCE_DIR}/rectests/screenshots/AIR-HIT")
+        endif()
+        add_test(NAME "shot-hud.${_name}"
+            COMMAND ${CMAKE_COMMAND}
+                "-DOPENOMF=$<TARGET_FILE:openomf>"
+                "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                "-DREC=${CMAKE_SOURCE_DIR}/rectests/AIR-HIT.REC"
+                "-DTICKS=100;199;299;386"
+                "-DGOLDEN_DIR=${CMAKE_SOURCE_DIR}/rectests/screenshots-hud/${_name}"
+                "${_different}"
+                "-DTRACE_GOLDEN=${CMAKE_SOURCE_DIR}/rectests/traces/AIR-HIT.trace"
+                "-DWORK_DIR=${_hud_work}"
+                "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                "-DRENDERER=OpenGL3-HD"
+                "-DGAME_ARGS=--hd-pack=${_hud_work}/no-pack$<SEMICOLON>--hud=hd$<SEMICOLON>${_window_args}"
+                -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunScreenshotTest.cmake")
+        set_tests_properties("shot-hud.${_name}" PROPERTIES LABELS "shot;hud" TIMEOUT 300)
+    endforeach()
+
     # Each switch of lighting, shadows and bloom on its own changes the picture: Original+ with the HD effects of
     # shot-fx.AIR-HIT and one more switch on must differ from those images somewhere.
     foreach(_switch "lighting=on" "shadows=soft" "bloom=high")
@@ -497,5 +560,5 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
     if(TARGET hdtool)
     endif()
     list(LENGTH _shot_recs _shot_count)
-    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+, widescreen and interpolation tests), 5 HD effects tests, 8 lighting tests and 6 parallax and ambience tests are enabled")
+    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+, widescreen and interpolation tests), 5 HD effects tests, 8 lighting tests, 6 parallax and ambience tests and 8 HUD tests are enabled")
 endif()

@@ -10,6 +10,7 @@
 #include "game/gui/osd/osd.h"
 #include "game/presentation/arena_fx.h"
 #include "game/presentation/effects.h"
+#include "game/presentation/hud_fx.h"
 #include "game/presentation/interpolation.h"
 #include "game/presentation/lighting.h"
 #include "game/presentation/presentation_events.h"
@@ -18,6 +19,7 @@
 #include "game/presentation/screen_shake.h"
 #include "game/protos/object.h"
 #include "game/protos/scene.h"
+#include "game/scenes/arena.h"
 #include "game/utils/first_run.h"
 #include "game/utils/settings.h"
 #include "game/utils/state_trace.h"
@@ -126,6 +128,7 @@ int engine_init(const engine_init_flags *init_flags) {
     hd_pack_configure_bloom((hd_bloom)(init_flags->bloom >= 0 ? init_flags->bloom : setting->video.bloom));
     hd_pack_configure_parallax((init_flags->parallax >= 0 ? init_flags->parallax : setting->video.parallax) != 0);
     hd_pack_configure_ambient((hd_ambient)(init_flags->ambient >= 0 ? init_flags->ambient : setting->video.ambient));
+    hd_pack_configure_hud((init_flags->hud >= 0 ? init_flags->hud : setting->video.hud) != 0);
 
     // Initialize everything.
     video_scan_renderers();
@@ -263,6 +266,88 @@ static void engine_hazard_check_tick(const render_snapshot *current) {
     }
 }
 
+// HD HUD: health of past ticks for its damage trail, and the HUD of the frame
+static hud_trail hud_trail_state;
+static video_hud frame_hud; // too large for the stack
+
+// Regression tests (--hud-check): every tick, what the HD HUD shows (from the snapshot, at the tick and between it
+// and the tick before) must be what the game state says: bar fills, flashing and texts.
+static bool hud_check_on = false;
+static uint64_t hud_check_ticks;
+static uint64_t hud_check_frames;
+static uint64_t hud_check_mismatches;
+static render_snapshot hud_check_between; // too large for the stack
+
+static bool hud_text_equal(const char *shown, const char *truth) {
+    return strcmp(shown, truth != NULL ? truth : "") == 0;
+}
+
+static void hud_check_mismatch(uint32_t tick, int player, const char *what) {
+    if(hud_check_mismatches < 10) {
+        log_error("HUD check: tick %" PRIu32 ", player %d: %s differs from the game state", tick, player + 1, what);
+    }
+    hud_check_mismatches++;
+}
+
+static void hud_check_model(const hud_model *m, const game_state_hud_truth *truth, uint32_t tick) {
+    hud_check_frames++;
+    if(m->visible != (truth->valid && !truth->hidden)) {
+        hud_check_mismatch(tick, 0, "visibility");
+        return;
+    }
+    if(!m->visible) {
+        return;
+    }
+    for(int i = 0; i < 2; i++) {
+        const snap_hud_player *p = &m->hud->players[i];
+        if(m->health[i].fill != truth->players[i].health || m->health[i].trail < m->health[i].fill) {
+            hud_check_mismatch(tick, i, "health bar");
+        }
+        if(m->endurance[i].fill != truth->players[i].endurance) {
+            hud_check_mismatch(tick, i, "endurance bar");
+        }
+        if(m->endurance[i].flash != truth->players[i].flash) {
+            hud_check_mismatch(tick, i, "endurance flashing");
+        }
+        if(p->show_name != truth->players[i].show_name ||
+           (p->show_name &&
+            (!hud_text_equal(p->name, truth->players[i].name) || !hud_text_equal(p->har, truth->players[i].har)))) {
+            hud_check_mismatch(tick, i, "name");
+        }
+        if(p->show_total != truth->players[i].show_total || !hud_text_equal(p->total, truth->players[i].total)) {
+            hud_check_mismatch(tick, i, "score");
+        }
+        bool texts_ok = p->text_count == truth->players[i].text_count;
+        for(int t = 0; texts_ok && t < p->text_count; t++) {
+            texts_ok = hud_text_equal(p->texts[t].text, truth->players[i].texts[t]) &&
+                       p->texts[t].x == truth->players[i].text_x[t] && p->texts[t].y == truth->players[i].text_y[t];
+        }
+        if(!texts_ok) {
+            hud_check_mismatch(tick, i, "score texts");
+        }
+    }
+}
+
+static void engine_hud_check_tick(game_state *gs) {
+    game_state_hud_truth truth;
+    game_state_hud_truth_of(gs, &truth);
+    const render_snapshot *current = render_snapshot_buffer_current(&snapshots);
+    const render_snapshot *previous = render_snapshot_buffer_previous(&snapshots);
+    if(!truth.valid && !current->hud.valid) {
+        return;
+    }
+    hud_check_ticks++;
+    hud_model model;
+    hud_model_build(current, &hud_trail_state, (float)current->tick, &model);
+    hud_check_model(&model, &truth, current->tick);
+    // Between the tick before and this one, as a frame drawn with smooth motion
+    if(render_snapshot_can_interpolate(previous, current)) {
+        render_snapshot_interpolate(previous, current, 0.5f, &hud_check_between, NULL);
+        hud_model_build(&hud_check_between, &hud_trail_state, (float)previous->tick + 0.5f, &model);
+        hud_check_model(&model, &truth, current->tick);
+    }
+}
+
 // Copy what the finished dynamic tick left to draw
 static void engine_snapshot_tick(game_state *gs) {
     const size_t allocations = omf_allocation_count();
@@ -273,6 +358,10 @@ static void engine_snapshot_tick(game_state *gs) {
     effects_update(current->tick, current->scene_id, state_trace_covers_tick(gs));
     if(hazard_check_on) {
         engine_hazard_check_tick(current);
+    }
+    hud_trail_observe(&hud_trail_state, current);
+    if(hud_check_on) {
+        engine_hud_check_tick(gs);
     }
 }
 
@@ -349,6 +438,20 @@ static void engine_render_lighting(const render_snapshot *snapshot, float alpha)
     }
 }
 
+// OpenGL3-HD HUD, in place of the arena's classic HUD (arena_render_overlay draws none then).
+// The HD HUD, drawn over the finished picture. Not while the pause menu is open: the menu is part of the classic
+// picture, and the HUD would cover it.
+static void engine_render_hud(game_state *gs, const render_snapshot *snapshot, float alpha) {
+    if(!snapshot->hud.valid || !hud_fx_replaces_classic() || arena_menu_visible(game_state_get_scene(gs))) {
+        return;
+    }
+    hud_model model;
+    hud_model_build(snapshot, &hud_trail_state, engine_display_time(alpha), &model);
+    if(hud_fx_build(&model, hud_fx_font(), &frame_hud) > 0) {
+        video_draw_hud(&frame_hud);
+    }
+}
+
 // Draws the game from the current snapshot. The caller may draw more on top, and must call video_render_finish().
 // alpha is how far the time is between the last dynamic tick and the next one: with snapshot interpolation
 // (OpenGL3-HD) objects are drawn that far between the tick before and the last tick, 1 draws the last tick.
@@ -374,6 +477,7 @@ static bool engine_render_game(game_state *gs, float alpha) {
     game_state_render_snapshot(gs, snapshot);
     engine_render_particles(snapshot, alpha);
     engine_render_lighting(snapshot, alpha);
+    engine_render_hud(gs, snapshot, alpha);
     return interpolated;
 }
 
@@ -877,6 +981,7 @@ void engine_run(const engine_init_flags *init_flags) {
 
     log_info(" --- BEGIN GAME LOG ---");
     hazard_check_on = init_flags->hazard_check;
+    hud_check_on = init_flags->hud_check;
     hazard_check_cursor = presentation_events_cursor();
 
     // Game start timeout.
@@ -1160,6 +1265,11 @@ void engine_run(const engine_init_flags *init_flags) {
                  (unsigned long long)hazard_check_hits, (unsigned long long)hazard_check_seen,
                  (unsigned long long)(hazard_check_hits - hazard_check_seen), (unsigned long long)hazard_check_ticks);
     }
+    if(hud_check_on) {
+        log_info("HUD check: %llu ticks with a HUD, %llu HUDs checked, %llu mismatches",
+                 (unsigned long long)hud_check_ticks, (unsigned long long)hud_check_frames,
+                 (unsigned long long)hud_check_mismatches);
+    }
     const effects_stats *fx = effects_get_stats();
     if(fx->bursts > 0) {
         log_info("Effects: %llu bursts (%llu started late), %llu events after a rollback already shown, %llu bursts "
@@ -1179,6 +1289,7 @@ void engine_run(const engine_init_flags *init_flags) {
 }
 
 void engine_close(void) {
+    hud_fx_close();
     osd_close();
     console_close();
     altpals_close();

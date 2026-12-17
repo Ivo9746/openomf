@@ -357,6 +357,16 @@ void video_draw_soft_shadow(float x, float y, float half_w, float strength) {
     }
 }
 
+bool video_has_hud(void) {
+    return current_renderer.draw_hud != NULL;
+}
+
+void video_draw_hud(const video_hud *hud) {
+    if(current_renderer.draw_hud != NULL) {
+        current_renderer.draw_hud(current_renderer.ctx, hud);
+    }
+}
+
 uint64_t video_last_present(void) {
     if(current_renderer.last_present != NULL) {
         return current_renderer.last_present(current_renderer.ctx);

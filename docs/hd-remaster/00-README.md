@@ -30,6 +30,7 @@
 | 18 | [Phase 12 results](18-phase12-results.md) | Windows release: installer and portable ZIP, first-start settings, HD pack folder in the user data, release workflow and install test |
 | 19 | [Phase 8 results](19-phase8-results.md) | Arena light, light from hits and explosions, normal and emissive maps, soft contact shadows, bloom and tone curve |
 | 20 | [Phase 9 results](20-phase9-results.md) | Parallax background layers, arena ambience (embers, sparks, dust, sand), glowing hazards, hazard timing check, HD options on two pages |
+| 21 | [Phase 10 results](21-phase10-results.md) | HD HUD drawn at screen resolution: gradient bars with a damage trail, distance-field letters from the OMF font, widescreen corners, HUD theme in the HD pack, HUD check against the game state every tick, unlit announcements |
 
 ---
 

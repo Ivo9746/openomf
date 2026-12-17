@@ -36,6 +36,7 @@ void interpolation_test_suite(CU_pSuite suite);
 void effects_test_suite(CU_pSuite suite);
 void lighting_test_suite(CU_pSuite suite);
 void arena_fx_test_suite(CU_pSuite suite);
+void hud_fx_test_suite(CU_pSuite suite);
 void sprite_replacement_test_suite(CU_pSuite suite);
 void frame_key_test_suite(CU_pSuite suite);
 void hd_pack_test_suite(CU_pSuite suite);
@@ -59,6 +60,7 @@ int main(int argc, char **argv) {
     effects_test_suite(presentation_suite);
     lighting_test_suite(presentation_suite);
     arena_fx_test_suite(presentation_suite);
+    hud_fx_test_suite(presentation_suite);
 
     CU_pSuite sprite_replacement_suite = CU_add_suite("Sprite replacement", NULL, NULL);
     if(sprite_replacement_suite == NULL) {
