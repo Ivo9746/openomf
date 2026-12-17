@@ -13,6 +13,9 @@ typedef enum
     SPRITE_INDEX_ADD = 0x04,
     // Draw the sprite translucent. Used by shadows moves, chronos's stasis.
     SPRITE_TRANSLUCENT = 0x08,
+    // OpenGL3-HD: draw the original image even where the HD pack has art for it (the art viewer). Other renderers
+    // ignore it.
+    SPRITE_NO_HD = 0x10,
 } renderer_options;
 
 typedef enum

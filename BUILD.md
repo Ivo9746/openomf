@@ -170,6 +170,11 @@ The screenshot tests also select the classic HUD (`--hud=classic`) unless a test
 --hud`) and without a pack. All REC and rollback tests run with `--hud-check`, which compares what the HUD shows with
 the game state every tick and between ticks. See `docs/hd-remaster/21-phase10-results.md`.
 
+`hdtool.art-pilot` runs the art pipeline for Jaguar with a pretend delivery (`hdtool mock`): the kit,
+`validate --asset`, five kinds of broken art that must fail, and `pack --partial --update` into a copy of the 2× pack.
+The `shot-viewer` tests take screenshots of the HD art viewer (`--viewer`). See
+`docs/hd-remaster/22-phase11-results.md`.
+
 `run_rectests.sh` still works on Linux and macOS; it checks REC assertions only.
 
 ### Windows release (HD remaster)

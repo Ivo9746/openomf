@@ -55,6 +55,9 @@ typedef struct engine_init_flags {
     bool hud_check;         // --hud-check: check every tick that the HD HUD shows the game state (tests)
     path effects_trace;     // --effects-trace: log of the effects started and cancelled (tests)
     int rollback_test;      // --rollback-test: every this many ticks, go back as many and run them again (tests)
+    char viewer[128];       // --viewer: run the HD art viewer instead of the game (art_viewer.h)
+    path viewer_art;        // --viewer-art: source HD pack for the viewer's checks
+    path viewer_shot;       // --viewer-shot: the viewer saves one screenshot here and exits (tests)
 } engine_init_flags;
 
 int engine_init(const engine_init_flags *init_flags); // Init window, audiodevice, etc.

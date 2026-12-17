@@ -134,6 +134,12 @@ int main(int argc, char *argv[]) {
     struct arg_int *rollback_test = arg_int0(NULL, "rollback-test", "<ticks>",
                                              "REC playback: every <ticks> ticks, go back as many and run them again "
                                              "(regression tests)");
+    struct arg_str *viewer = arg_str0(NULL, "viewer", "<file[,move=N,frame=N,...]>",
+                                      "OpenGL3-HD: the HD art viewer for a HAR or scene file, instead of the game");
+    struct arg_file *viewer_art =
+        arg_file0(NULL, "viewer-art", "<dir>", "Viewer: source HD pack (PNG files) to check the art against");
+    struct arg_file *viewer_shot =
+        arg_file0(NULL, "viewer-shot", "<file>", "Viewer: save one screenshot to this file and exit (tests)");
     struct arg_end *end = arg_end(30);
     void *argtable[] = {help,
                         vers,
@@ -180,6 +186,9 @@ int main(int argc, char *argv[]) {
                         hud_check,
                         effects_trace,
                         rollback_test,
+                        viewer,
+                        viewer_art,
+                        viewer_shot,
                         end};
     const char *progname = "openomf";
 
@@ -471,6 +480,15 @@ int main(int argc, char *argv[]) {
     init_flags.hud_check = hud_check->count > 0;
     if(effects_trace->count > 0) {
         path_from_c(&init_flags.effects_trace, effects_trace->filename[0]);
+    }
+    if(viewer->count > 0) {
+        snprintf(init_flags.viewer, sizeof(init_flags.viewer), "%s", viewer->sval[0]);
+    }
+    if(viewer_art->count > 0) {
+        path_from_c(&init_flags.viewer_art, viewer_art->filename[0]);
+    }
+    if(viewer_shot->count > 0) {
+        path_from_c(&init_flags.viewer_shot, viewer_shot->filename[0]);
     }
     if(rollback_test->count > 0) {
         if(rollback_test->ival[0] < 1 || rollback_test->ival[0] > 300) {

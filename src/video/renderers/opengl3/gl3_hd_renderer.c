@@ -929,6 +929,8 @@ static void draw_surface(void *userdata, const surface *src_surface, irect *wher
         ctx->clipped_draws++;
     }
     add_to_segments(ctx, clip);
+    const bool no_hd = (options & SPRITE_NO_HD) != 0;
+    options &= ~(unsigned int)SPRITE_NO_HD;
     object_array_add(ctx->objects, dst->x, dst->y, dst->w, dst->h, tx, ty, tw, th, flip_mode, src_surface->transparent,
                      remap_offset, remap_rounds, palette_offset, palette_limit, opacity, options);
 
@@ -941,7 +943,7 @@ static void draw_surface(void *userdata, const surface *src_surface, irect *wher
         return;
     }
     // The same image can be in several game files: prefer a texture array that is loaded already.
-    const hd_pack_entry *entry = find_hd_art(ctx, src_surface);
+    const hd_pack_entry *entry = no_hd ? NULL : find_hd_art(ctx, src_surface);
     for(const hd_pack_entry *e = entry; e != NULL; e = hd_pack_find_next(ctx->pack, e)) {
         if(ctx->textures[e->file].albedo != 0) {
             entry = e;
@@ -1634,7 +1636,16 @@ static int build_hud_quads(gl3_hd_context *ctx) {
     int n = 0;
     for(int i = 0; i < ctx->hud_count && n + 2 <= MAX_HUD_QUADS; i++) {
         const video_hud_item *item = &ctx->hud_items[i];
-        if(item->color >= VIDEO_HUD_COLOR_COUNT) {
+        GLfloat custom[3][4];
+        if(item->color == VIDEO_HUD_CUSTOM) {
+            const float a = item->rgba[3] / 255.0f;
+            for(int j = 0; j < 3; j++) {
+                for(int k = 0; k < 3; k++) {
+                    custom[j][k] = item->rgba[k] / 255.0f * a; // premultiplied
+                }
+                custom[j][3] = a;
+            }
+        } else if(item->color >= VIDEO_HUD_COLOR_COUNT) {
             continue;
         }
         float x = item->x;
@@ -1644,7 +1655,7 @@ static int build_hud_quads(gl3_hd_context *ctx) {
         } else if(item->anchor == VIDEO_ANCHOR_RIGHT) {
             x += edge;
         }
-        GLfloat(*c)[4] = colors[item->color];
+        GLfloat(*c)[4] = item->color == VIDEO_HUD_CUSTOM ? custom : colors[item->color];
         const float alpha = clampf(item->alpha, 0.0f, 1.0f);
         if(item->kind == VIDEO_HUD_GLYPH) {
             if(font == NULL || item->glyph >= font->count) {

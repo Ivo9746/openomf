@@ -1,4 +1,4 @@
-# Registers the REC replay regression tests with CTest (the portable counterpart of run_rectests.sh).
+﻿# Registers the REC replay regression tests with CTest (the portable counterpart of run_rectests.sh).
 #
 # Every rectests/*.REC becomes a test "rec.<NAME>" that plays the recording headless and fails on any
 # REC assertion. When rectests/traces/<NAME>.trace exists, the per-tick simulation state trace
@@ -90,6 +90,18 @@ if(USE_LIBPNG AND USE_CONFUSE)
     set_tests_properties("hdtool.validate-2x" PROPERTIES LABELS "hd" TIMEOUT 900 FIXTURES_REQUIRED hd_art_2x)
     set_tests_properties("hdtool.pack-all" PROPERTIES LABELS "hd" TIMEOUT 900 FIXTURES_REQUIRED hd_art_2x
                                                      FIXTURES_SETUP hd_pack_2x)
+
+    # The art pipeline for one HAR with a pretend delivery: kit, validate --asset, five kinds of broken art, and
+    # pack --partial --update (docs/hd-remaster/22-phase11-results.md).
+    add_test(NAME "hdtool.art-pilot"
+        COMMAND ${CMAKE_COMMAND}
+            "-DHDTOOL=$<TARGET_FILE:hdtool>"
+            "-DRESOURCE_DIR=${_omf_resources}"
+            "-DATLAS=${_hd_out}/atlas-2x"
+            "-DWORK_DIR=${_hd_out}/art-pilot"
+            -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunArtPilotTest.cmake")
+    set_tests_properties("hdtool.art-pilot" PROPERTIES LABELS "hd" TIMEOUT 900 FIXTURES_REQUIRED hd_pack_2x
+                                                       FIXTURES_SETUP art_pilot)
 endif()
 
 file(GLOB _rec_files LIST_DIRECTORIES OFF CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/rectests/*.REC")
@@ -558,7 +570,48 @@ if((OMF_TEST_MESA_DIR OR OMF_SCREENSHOT_TESTS) AND "opengl3" IN_LIST OMF_VIDEO_R
         set_tests_properties("shot-light-${_switch_name}.AIR-HIT" PROPERTIES LABELS "shot;light" TIMEOUT 300)
     endforeach()
     if(TARGET hdtool)
+        # The HD art viewer (docs/hd-remaster/22-phase11-results.md) with the placeholder pack: split view with all
+        # marks, HD lit by a point light in other pilot colours, and a scene sprite.
+        foreach(_entry "FIGHTR0-split FIGHTR0,move=1,frame=0,marks=oahd"
+                       "FIGHTR0-lit FIGHTR0,move=9,frame=11,mode=hd,light=point,lightpos=200x120,pilot=2,marks=a"
+                       "ARENA0-scene ARENA0,anim=8,frame=0,mode=hd,marks=oa")
+            string(REPLACE " " ";" _parts "${_entry}")
+            list(GET _parts 0 _name)
+            list(GET _parts 1 _spec)
+            string(REPLACE "," "$<COMMA>" _spec "${_spec}")
+            add_test(NAME "shot-viewer.${_name}"
+                COMMAND ${CMAKE_COMMAND}
+                    "-DOPENOMF=$<TARGET_FILE:openomf>"
+                    "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                    "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                    "-DHD_PACK=${CMAKE_BINARY_DIR}/hd-$<CONFIG>/atlas-2x"
+                    "-DART_DIR=${CMAKE_BINARY_DIR}/hd-$<CONFIG>/placeholder-2x"
+                    "-DSPEC=${_spec}"
+                    "-DGOLDEN=${CMAKE_SOURCE_DIR}/rectests/screenshots-viewer/${_name}.png"
+                    "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-viewer.${_name}"
+                    "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                    -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunViewerShotTest.cmake")
+            set_tests_properties("shot-viewer.${_name}" PROPERTIES LABELS "shot;hd;viewer" TIMEOUT 300
+                                                                FIXTURES_REQUIRED "hd_pack_2x;hd_art_2x")
+        endforeach()
+        # The pilot's delivery with its first image drawn one pixel off: the viewer's silhouette difference and
+        # anchor check
+        set(_pilot "${CMAKE_BINARY_DIR}/hd-$<CONFIG>/art-pilot")
+        add_test(NAME "shot-viewer.FIGHTR0-pilot"
+            COMMAND ${CMAKE_COMMAND}
+                "-DOPENOMF=$<TARGET_FILE:openomf>"
+                "-DIMGDIFF=$<TARGET_FILE:imgdiff>"
+                "-DRESOURCE_DIR=${CMAKE_BINARY_DIR}"
+                "-DHD_PACK=${_pilot}/atlas"
+                "-DART_DIR=${_pilot}/shift"
+                "-DSPEC=FIGHTR0$<COMMA>move=1$<COMMA>frame=0$<COMMA>marks=oad"
+                "-DGOLDEN=${CMAKE_SOURCE_DIR}/rectests/screenshots-viewer/FIGHTR0-pilot.png"
+                "-DWORK_DIR=${CMAKE_BINARY_DIR}/rectest-work/$<CONFIG>/shot-viewer.FIGHTR0-pilot"
+                "-DMESA_DIR=${OMF_TEST_MESA_DIR}"
+                -P "${CMAKE_SOURCE_DIR}/cmake-scripts/RunViewerShotTest.cmake")
+        set_tests_properties("shot-viewer.FIGHTR0-pilot" PROPERTIES LABELS "shot;hd;viewer" TIMEOUT 300
+                                                                 FIXTURES_REQUIRED art_pilot)
     endif()
     list(LENGTH _shot_recs _shot_count)
-    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+, widescreen and interpolation tests), 5 HD effects tests, 8 lighting tests, 6 parallax and ambience tests and 8 HUD tests are enabled")
+    message(STATUS "Development: ${_shot_count} golden screenshot tests (and as many Original+, widescreen and interpolation tests), 5 HD effects tests, 8 lighting tests, 6 parallax and ambience tests, 8 HUD tests and 4 art viewer tests are enabled")
 endif()

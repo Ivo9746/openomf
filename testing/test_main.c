@@ -39,6 +39,7 @@ void arena_fx_test_suite(CU_pSuite suite);
 void hud_fx_test_suite(CU_pSuite suite);
 void sprite_replacement_test_suite(CU_pSuite suite);
 void frame_key_test_suite(CU_pSuite suite);
+void hd_art_check_test_suite(CU_pSuite suite);
 void hd_pack_test_suite(CU_pSuite suite);
 void first_run_test_suite(CU_pSuite suite);
 
@@ -73,6 +74,7 @@ int main(int argc, char **argv) {
         goto end;
     }
     frame_key_test_suite(frame_key_suite);
+    hd_art_check_test_suite(frame_key_suite);
 
     CU_pSuite hd_pack_suite = CU_add_suite("HD packs", NULL, NULL);
     if(hd_pack_suite == NULL) {

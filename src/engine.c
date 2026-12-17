@@ -5,6 +5,8 @@
 #include "controller/rec_controller.h"
 #include "formats/altpal.h"
 #include "formats/rec.h"
+#include "game/art_viewer.h"
+#include "game/common_defines.h"
 #include "game/game_player.h"
 #include "game/game_state.h"
 #include "game/gui/osd/osd.h"
@@ -24,6 +26,7 @@
 #include "game/utils/settings.h"
 #include "game/utils/state_trace.h"
 #include "platform/time.h"
+#include "resources/ids.h"
 #include "resources/languages.h"
 #include "resources/modmanager.h"
 #include "resources/resource_files.h"
@@ -972,6 +975,24 @@ void save_rec(game_state *gs) {
     omf_free(time);
 }
 
+// F7: the HD art viewer for the HAR of player 1 in an arena, or for the scene shown. The game stands still meanwhile.
+static void open_art_viewer(game_state *gs, const engine_init_flags *init_flags) {
+    const int scene_id = game_state_get_scene(gs)->id;
+    unsigned int resource;
+    if(scene_id >= SCENE_ARENA0 && scene_id <= SCENE_ARENA4) {
+        const game_player *p1 = game_state_get_player(gs, 0);
+        const unsigned har = p1->pilot != NULL && p1->pilot->har_id <= AF_NOVA - AF_JAGUAR ? p1->pilot->har_id : 0;
+        resource = AF_JAGUAR + har;
+    } else if(scene_id >= SCENE_INTRO && scene_id <= SCENE_ARENA4) {
+        resource = BK_INTRO + (unsigned)(scene_id - SCENE_INTRO);
+    } else {
+        return;
+    }
+    vga_state_push_palette();
+    art_viewer_run(get_resource_file(resource), &init_flags->viewer_art, NULL);
+    vga_state_pop_palette();
+}
+
 void engine_run(const engine_init_flags *init_flags) {
     SDL_Event e;
     int debugger_proceed = 0;
@@ -980,6 +1001,11 @@ void engine_run(const engine_init_flags *init_flags) {
     uint64_t mouse_visible_ticks = 1000;
 
     log_info(" --- BEGIN GAME LOG ---");
+    if(init_flags->viewer[0] != '\0') {
+        // The HD art viewer instead of the game
+        art_viewer_run(init_flags->viewer, &init_flags->viewer_art, &init_flags->viewer_shot);
+        return;
+    }
     hazard_check_on = init_flags->hazard_check;
     hud_check_on = init_flags->hud_check;
     hazard_check_cursor = presentation_events_cursor();
@@ -1071,6 +1097,10 @@ void engine_run(const engine_init_flags *init_flags) {
                     }
                     if(e.key.keysym.sym == SDLK_F6) {
                         gs->debugger_render = !gs->debugger_render;
+                    }
+                    if(e.key.keysym.sym == SDLK_F7 && !is_netplay(gs) && !console_window_is_open() && video_has_hud()) {
+                        open_art_viewer(gs, init_flags);
+                        perf_last = SDL_GetPerformanceCounter(); // the viewer's time does not count
                     }
                     break;
                 case SDL_JOYDEVICEADDED:

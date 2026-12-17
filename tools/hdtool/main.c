@@ -1,29 +1,35 @@
 /*
- * hdtool: frame inventory, artist export, placeholder HD pack and pack validation.
+ * hdtool: frame inventory, artist export and kits, placeholder HD pack, pack validation and packing.
  *
  *   hdtool inventory   <resource dir> <out.tsv>
  *   hdtool export      <resource dir> <out dir>
  *   hdtool placeholder <resource dir> <pack dir> [scale] [--normals] [--parallax] [--hud]
- *   hdtool validate    <resource dir> <pack dir> [report.txt]
+ *   hdtool kit         <resource dir> <file> <out dir> [scale]   (art kit for one file, e.g. FIGHTR0; scale 1-8)
+ *   hdtool mock        <resource dir> <file> <pack dir> [scale] [--images N] [--defect D]   (pretend delivery, tests)
+ *   hdtool validate    <resource dir> <pack dir> [report.txt] [--asset <file>]   (file: e.g. FIGHTR0 or ARENA0)
  *   hdtool check-keys  <resource dir>
- *   hdtool pack        <resource dir> <pack dir> <out dir> [file...]   (file: e.g. FIGHTR0 or ARENA0.BK; none: all)
+ *   hdtool pack        <resource dir> <pack dir> <out dir> [--partial] [--update] [file...]
+ *                      (file: e.g. FIGHTR0 or ARENA0.BK; none: all. --partial: frames without art are left out, the
+ *                      game draws the original for them. --update: only the files named are packed again, the rest of
+ *                      out dir stays.)
  *
  * The HD pack format is described in docs/hd-remaster/13-phase3-results.md; parallax layers of scene backgrounds
  * (parallax/<SCENE>/layers.tsv and its images, compiled to PLX-<SCENE>.ktx2 and parallax.tsv) in
  * docs/hd-remaster/20-phase9-results.md; the HUD theme (hud.tsv, copied into the compiled pack) in
  * docs/hd-remaster/21-phase10-results.md.
  */
-#include "inventory.h"
 #include "formats/af.h"
 #include "formats/bk.h"
 #include "formats/error.h"
+#include "inventory.h"
 #include "resources/af.h"
 #include "resources/bk_info.h"
 #include "resources/frame_key.h"
+#include "resources/hd_art_check.h"
 #include "resources/modmanager.h"
 #include "utils/allocator.h"
-#include "utils/compat.h"
 #include "utils/c_string_util.h"
+#include "utils/compat.h"
 #include "utils/list.h"
 #include "utils/path.h"
 #include "utils/png_writer.h"
@@ -39,6 +45,7 @@
 #include <string.h>
 
 #define SILHOUETTE_LIMIT 0.15 // share of the original's opaque pixels that may differ before a warning
+#define NORMALS_LIMIT 0.02    // share of covered texels whose normal may be broken before an error
 
 // ---------------------------------------------------------------------------------------------------------------
 // Files
@@ -727,6 +734,331 @@ static int cmd_placeholder(const hd_inventory *inv, const char *pack_dir, int sc
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// kit: what an artist needs to draw one game file (a HAR or a scene), docs/hd-remaster/22-phase11-results.md. One
+// entry per image to draw (frames that show the same image share it), named as the pack names it.
+
+// Name of a frame's art in a pack, without ".png": by fingerprint for images used more than once
+static void art_rel(const hd_inventory *inv, const hd_frame *f, char *out, size_t size) {
+    if(inv->frames[f->first].uses > 1) {
+        path_printf(out, size, "by-fingerprint/%s", f->fingerprint_hex);
+    } else {
+        path_printf(out, size, "%s", f->path);
+    }
+}
+
+// The original, scaled up without smoothing: what to draw over
+static uint8_t *kit_reference(const hd_frame *f, int scale, bool mask) {
+    const int aw = f->w * scale, ah = f->h * scale;
+    uint8_t *rgba = calloc((size_t)aw * (size_t)ah, 4);
+    for(int y = 0; y < ah; y++) {
+        for(int x = 0; x < aw; x++) {
+            const uint8_t index = f->pixels[(y / scale) * f->w + x / scale];
+            uint8_t *px = &rgba[((size_t)y * (size_t)aw + (size_t)x) * 4];
+            if(mask) {
+                mask_color(index, px);
+            } else {
+                preview_color(f, index, px);
+            }
+        }
+    }
+    return rgba;
+}
+
+static bool opaque_at(const hd_frame *f, int x, int y) {
+    return x >= 0 && y >= 0 && x < f->w && y < f->h && f->pixels[y * f->w + x] != 0;
+}
+
+// A layer to put over the drawing: the original's outline (cyan) and, where it is inside the image, the anchor (red
+// cross), the point of the image that the game puts at the object's position.
+static uint8_t *kit_guide(const hd_frame *f, int scale) {
+    const int aw = f->w * scale, ah = f->h * scale;
+    uint8_t *rgba = calloc((size_t)aw * (size_t)ah, 4);
+    for(int y = 0; y < ah; y++) {
+        for(int x = 0; x < aw; x++) {
+            const int px = x / scale, py = y / scale;
+            if(!opaque_at(f, px, py)) {
+                continue;
+            }
+            const bool edge = (x % scale == 0 && !opaque_at(f, px - 1, py)) ||
+                              (x % scale == scale - 1 && !opaque_at(f, px + 1, py)) ||
+                              (y % scale == 0 && !opaque_at(f, px, py - 1)) ||
+                              (y % scale == scale - 1 && !opaque_at(f, px, py + 1));
+            if(edge) {
+                uint8_t *p = &rgba[((size_t)y * (size_t)aw + (size_t)x) * 4];
+                p[0] = 0;
+                p[1] = p[2] = p[3] = 255;
+            }
+        }
+    }
+    const int ax = -f->pos_x * scale, ay = -f->pos_y * scale;
+    for(int d = -2 * scale; d <= 2 * scale; d++) {
+        const int pts[2][2] = {
+            {ax + d, ay    },
+            {ax,     ay + d}
+        };
+        for(int k = 0; k < 2; k++) {
+            if(pts[k][0] >= 0 && pts[k][1] >= 0 && pts[k][0] < aw && pts[k][1] < ah) {
+                uint8_t *p = &rgba[((size_t)pts[k][1] * (size_t)aw + (size_t)pts[k][0]) * 4];
+                p[0] = p[3] = 255;
+                p[1] = p[2] = 0;
+            }
+        }
+    }
+    return rgba;
+}
+
+#define KIT_README                                                                                                     \
+    "HD art kit for %s, at scale %d (%d art pixels per original pixel)\n"                                              \
+    "==================================================================\n"                                             \
+    "\n"                                                                                                               \
+    "Draw every image listed in images.tsv. Each line: the image's name in the pack, its size, the original's size,\n" \
+    "the anchor (in art pixels from the top left; it may lie outside the image), whether it needs a colormask, how\n"  \
+    "many frames of the game show it, one of those frames, and a status column for your own bookkeeping.\n"            \
+    "\n"                                                                                                               \
+    "  reference/<name>.png       the original, scaled up: draw over it\n"                                             \
+    "  guide/<name>.png           a layer to lay over your drawing: the original's outline and its anchor\n"           \
+    "  mask-template/<name>.mask.png   for images with pilot colours: which parts take the pilot's primary (red),\n"   \
+    "                             secondary (green) and tertiary (blue) colour, from the original\n"                   \
+    "  sheets/<animation>.png     every animation, frame by frame, with the previous frame faintly behind\n"           \
+    "\n"                                                                                                               \
+    "Deliver into an HD pack folder (with pack.ini: scale = %d), under the same names:\n"                              \
+    "\n"                                                                                                               \
+    "  <name>.png           the art: RGBA, straight alpha, sRGB, exactly the size in images.tsv\n"                     \
+    "  <name>.mask.png      the colormask, where images.tsv says so: same size; R, G, B = how much of the pilot's\n"   \
+    "                       primary, secondary, tertiary colour, alpha = coverage. Draw those parts in grey shades.\n" \
+    "  <name>.normal.png    optional: normal map, same size, RGB = normal * 0.5 + 0.5, blue towards the viewer\n"      \
+    "  <name>.emissive.png  optional: what glows, same size\n"                                                         \
+    "  <name>.ini           optional: bleed_left / bleed_top / bleed_right / bleed_bottom = original pixels the art\n" \
+    "                       may go beyond the original image (for glows); the art grows by that much on each side\n"   \
+    "\n"                                                                                                               \
+    "Keep the silhouette and the anchor: the game hits with the original image, so the art must cover it in the\n"     \
+    "same place. Then, in the folder of the game:\n"                                                                   \
+    "\n"                                                                                                               \
+    "  hdtool validate <resources> <pack folder> report.txt --asset %s\n"                                              \
+    "  hdtool pack <resources> <pack folder> <compiled pack> --partial --update %s\n"                                  \
+    "  openomf --force-renderer=OpenGL3-HD --hd-pack=<compiled pack> --viewer=%s\n"                                    \
+    "\n"                                                                                                               \
+    "validate says PASS when every frame has art and nothing is wrong; --partial lets you see unfinished work in "     \
+    "the\n"                                                                                                            \
+    "game, where the frames without art show the original.\n"
+
+static int cmd_kit(const hd_inventory *inv, const char *file_name, const char *out_dir, int scale) {
+    frame_key tmp;
+    frame_key_set(&tmp, FRAME_SOURCE_BK, file_name, 0, 0, 0);
+    const char *stem = tmp.file;
+    char file[1024];
+    path_printf(file, sizeof(file), "%s/images.tsv", out_dir);
+    make_parent_dirs(file);
+    FILE *list = fopen(file, "wb");
+    if(list == NULL) {
+        fprintf(stderr, "hdtool: cannot write %s\n", file);
+        return 2;
+    }
+    fprintf(list, "# image\tart width\tart height\toriginal width\toriginal height\tanchor x\tanchor y\tcolormask\t"
+                  "frames\tframe\tstatus\n");
+    int images = 0, frames = 0, masks = 0, sheets = 0;
+    uint64_t *done = malloc(sizeof(uint64_t) * (size_t)inv->count);
+    bool ok = true;
+    for(int i = 0; i < inv->count && ok; i++) {
+        const hd_frame *f = &inv->frames[i];
+        if(strcmp(f->key.file, stem) != 0) {
+            continue;
+        }
+        frames++;
+        bool seen = false;
+        for(int k = 0; k < images && !seen; k++) {
+            seen = done[k] == f->key.fingerprint;
+        }
+        if(seen) {
+            continue;
+        }
+        done[images++] = f->key.fingerprint;
+        char rel[FRAME_KEY_PATH_SIZE + 32];
+        art_rel(inv, f, rel, sizeof(rel));
+        const bool mask = image_has_colormask(inv, f);
+        fprintf(list, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%s\ttodo\n", rel, f->w * scale, f->h * scale, f->w, f->h,
+                -f->pos_x * scale, -f->pos_y * scale, mask ? "yes" : "no", inv->frames[f->first].uses, f->path);
+        uint8_t *rgba = kit_reference(f, scale, false);
+        path_printf(file, sizeof(file), "%s/reference/%s.png", out_dir, rel);
+        ok = write_rgba(file, f->w * scale, f->h * scale, rgba);
+        free(rgba);
+        rgba = kit_guide(f, scale);
+        path_printf(file, sizeof(file), "%s/guide/%s.png", out_dir, rel);
+        ok = ok && write_rgba(file, f->w * scale, f->h * scale, rgba);
+        free(rgba);
+        if(mask) {
+            rgba = kit_reference(f, scale, true);
+            path_printf(file, sizeof(file), "%s/mask-template/%s.mask.png", out_dir, rel);
+            ok = ok && write_rgba(file, f->w * scale, f->h * scale, rgba);
+            free(rgba);
+            masks++;
+        }
+    }
+    free(done);
+    fclose(list);
+    // Onion-skin sheets of the file's animations
+    for(int i = 0; i < inv->count && ok;) {
+        int j = i + 1;
+        while(j < inv->count && strcmp(inv->frames[j].key.file, inv->frames[i].key.file) == 0 &&
+              inv->frames[j].key.anim == inv->frames[i].key.anim) {
+            j++;
+        }
+        if(strcmp(inv->frames[i].key.file, stem) == 0) {
+            path_printf(file, sizeof(file), "%s/sheets/%s%u.png", out_dir,
+                        inv->frames[i].key.source == FRAME_SOURCE_AF ? "move" : "anim",
+                        (unsigned)inv->frames[i].key.anim);
+            ok = write_sheet(inv, i, j, file);
+            sheets++;
+        }
+        i = j;
+    }
+    if(!ok) {
+        fprintf(stderr, "hdtool: cannot write the kit to %s\n", out_dir);
+        return 2;
+    }
+    if(frames == 0) {
+        fprintf(stderr, "hdtool: no frames of %s in the inventory\n", stem);
+        return 1;
+    }
+    path_printf(file, sizeof(file), "%s/README.txt", out_dir);
+    FILE *readme = fopen(file, "wb");
+    if(readme == NULL) {
+        fprintf(stderr, "hdtool: cannot write %s\n", file);
+        return 2;
+    }
+    fprintf(readme, KIT_README, stem, scale, scale, scale, stem, stem, stem);
+    fclose(readme);
+    printf("hdtool: kit for %s at scale %d: %d images to draw (%d frames, %d with a colormask), %d sheets, in %s\n",
+           stem, scale, images, frames, masks, sheets, out_dir);
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// mock: a pretend artist's delivery for one game file, to try the art pipeline on
+// (docs/hd-remaster/22-phase11-results.md): the originals scaled up and tinted green, so that they are easy to tell
+// from the placeholders, with a flat normal map and, where needed, the colormask. A defect breaks the first image in
+// one way that validate must catch.
+
+static const char *const mock_defects[] = {"none", "shift", "size", "mask", "normal", "orphan"};
+#define MOCK_DEFECTS (int)(sizeof(mock_defects) / sizeof(mock_defects[0]))
+
+// One image of the delivery: the original scaled up, shifted by shift art pixels to the right; mask: the colormask
+static uint8_t *mock_image(const hd_frame *f, int scale, int aw, int ah, int shift, bool colormask, bool mask) {
+    uint8_t *rgba = calloc((size_t)aw * (size_t)ah, 4);
+    for(int y = 0; y < ah; y++) {
+        for(int x = 0; x < aw; x++) {
+            const int sx = x - shift;
+            if(sx < 0 || sx >= f->w * scale) {
+                continue;
+            }
+            const uint8_t index = f->pixels[(y / scale) * f->w + sx / scale];
+            uint8_t *px = &rgba[((size_t)y * (size_t)aw + (size_t)x) * 4];
+            if(mask) {
+                mask_color(index, px);
+            } else {
+                albedo_color(f, colormask, index, px);
+                px[0] = (uint8_t)(px[0] * 3 / 5);
+                px[2] = (uint8_t)(px[2] * 3 / 5);
+            }
+        }
+    }
+    return rgba;
+}
+
+static int cmd_mock(const hd_inventory *inv, const char *file_name, const char *out_dir, int scale, int max_images,
+                    int defect) {
+    frame_key tmp;
+    frame_key_set(&tmp, FRAME_SOURCE_BK, file_name, 0, 0, 0);
+    const char *stem = tmp.file;
+    char file[1024];
+    path_printf(file, sizeof(file), "%s/pack.ini", out_dir);
+    make_parent_dirs(file);
+    FILE *ini = fopen(file, "wb");
+    if(ini == NULL) {
+        fprintf(stderr, "hdtool: cannot write %s\n", file);
+        return 2;
+    }
+    fprintf(ini, "name = \"mock delivery\"\nversion = \"0.1.0\"\nscale = %d\n", scale);
+    fclose(ini);
+    uint64_t *done = malloc(sizeof(uint64_t) * (size_t)inv->count);
+    int images = 0;
+    bool ok = true;
+    char broken[FRAME_KEY_PATH_SIZE + 32] = "";
+    for(int i = 0; i < inv->count && ok && (max_images == 0 || images < max_images); i++) {
+        const hd_frame *f = &inv->frames[i];
+        if(strcmp(f->key.file, stem) != 0) {
+            continue;
+        }
+        bool seen = false;
+        for(int k = 0; k < images && !seen; k++) {
+            seen = done[k] == f->key.fingerprint;
+        }
+        if(seen) {
+            continue;
+        }
+        const bool first = images == 0;
+        done[images++] = f->key.fingerprint;
+        char rel[FRAME_KEY_PATH_SIZE + 32];
+        art_rel(inv, f, rel, sizeof(rel));
+        const bool colormask = image_has_colormask(inv, f);
+        const bool is_broken = first && defect != 0;
+        if(is_broken) {
+            path_printf(broken, sizeof(broken), "%s", rel);
+        }
+        // shift: one original pixel to the right; size: one original pixel too wide
+        const int shift = is_broken && defect == 1 ? scale : 0;
+        const int aw = f->w * scale + (is_broken && defect == 2 ? scale : 0), ah = f->h * scale;
+        uint8_t *rgba = mock_image(f, scale, aw, ah, shift, colormask, false);
+        path_printf(file, sizeof(file), "%s/%s.png", out_dir, rel);
+        ok = write_rgba(file, aw, ah, rgba);
+        // Flat normal map; normal: pointing away from the viewer, which no lit surface does
+        uint8_t *n = calloc((size_t)aw * (size_t)ah, 4);
+        for(int p = 0; p < aw * ah; p++) {
+            if(rgba[(size_t)p * 4 + 3] >= 128) {
+                uint8_t *t = &n[(size_t)p * 4];
+                t[0] = t[1] = 128;
+                t[2] = is_broken && defect == 4 ? 0 : 255;
+                t[3] = 255;
+            }
+        }
+        path_printf(file, sizeof(file), "%s/%s.normal.png", out_dir, rel);
+        ok = ok && write_rgba(file, aw, ah, n);
+        free(n);
+        free(rgba);
+        if(colormask && !(is_broken && defect == 3)) {
+            rgba = mock_image(f, scale, aw, ah, shift, colormask, true);
+            path_printf(file, sizeof(file), "%s/%s.mask.png", out_dir, rel);
+            ok = ok && write_rgba(file, aw, ah, rgba);
+            free(rgba);
+        }
+        if(is_broken && defect == 5) {
+            // Art for a frame the game does not have: next to the first frame's, as a typo in its name would put it
+            const char *slash = strrchr(f->path, '/');
+            path_printf(file, sizeof(file), "%s/%.*s/sprite999.png", out_dir,
+                        slash != NULL ? (int)(slash - f->path) : 0, f->path);
+            uint8_t px[4] = {0, 255, 0, 255};
+            ok = ok && write_rgba(file, 1, 1, px);
+            path_printf(broken, sizeof(broken), "%.*s/sprite999", slash != NULL ? (int)(slash - f->path) : 0, f->path);
+        }
+    }
+    free(done);
+    if(!ok) {
+        fprintf(stderr, "hdtool: cannot write the delivery to %s\n", out_dir);
+        return 2;
+    }
+    if(images == 0) {
+        fprintf(stderr, "hdtool: no frames of %s in the inventory\n", stem);
+        return 1;
+    }
+    printf("hdtool: mock delivery of %d images of %s at scale %d in %s", images, stem, scale, out_dir);
+    if(defect != 0) {
+        printf("; defect %s in %s", mock_defects[defect], broken);
+    }
+    printf("\n");
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // validate
 
 typedef struct report {
@@ -869,31 +1201,40 @@ static double bc7_size(int w, int h) {
     return (double)((w + 3) / 4) * (double)((h + 3) / 4) * 16.0;
 }
 
-// Share of the original's opaque pixels whose art block (scale x scale) is mostly transparent, or the other way
-// round.
-static double silhouette_difference(const hd_frame *f, const uint8_t *rgba, int aw, const frame_settings *fs) {
-    const int s = fs->scale;
-    int differ = 0, opaque = 0;
-    for(int y = 0; y < f->h; y++) {
-        for(int x = 0; x < f->w; x++) {
-            const bool orig = f->pixels[y * f->w + x] != 0;
-            int covered = 0;
-            for(int by = 0; by < s; by++) {
-                for(int bx = 0; bx < s; bx++) {
-                    const int ax = (x + fs->bleed[0]) * s + bx;
-                    const int ay = (y + fs->bleed[1]) * s + by;
-                    covered += rgba[((size_t)ay * (size_t)aw + (size_t)ax) * 4 + 3] >= 128;
-                }
-            }
-            const bool art = covered * 2 >= s * s;
-            opaque += orig;
-            differ += orig != art;
-        }
+// The checks of one art image against its original (hd_art_check.h): silhouette and anchor.
+static void check_art_shape(report *r, const char *rel, const hd_frame *f, const frame_settings *fs,
+                            const uint8_t *rgba) {
+    const hd_art_geometry geo = {
+        f->w, f->h, fs->scale, {fs->bleed[0], fs->bleed[1], fs->bleed[2], fs->bleed[3]}
+    };
+    const double diff = hd_art_silhouette_difference(&geo, f->pixels, rgba);
+    if(diff > SILHOUETTE_LIMIT) {
+        say(r,
+            "  warning: %s.png silhouette differs from the original in as many pixels as %.0f%% of its opaque "
+            "ones\n",
+            rel, diff * 100.0);
+        r->warnings++;
     }
-    return opaque > 0 ? (double)differ / opaque : (differ > 0 ? 1.0 : 0.0);
+    hd_art_anchor anchor;
+    hd_art_find_anchor(&geo, f->pixels, rgba, &anchor);
+    if(!anchor.clear) {
+        return;
+    }
+    // Half a pixel may be how the artist drew the edges; a whole pixel or more is art drawn in the wrong place
+    const bool whole = abs(anchor.dx2) >= 2 || abs(anchor.dy2) >= 2;
+    say(r,
+        "  %s: %s.png is drawn %+.1f, %+.1f original pixels off its anchor (moved back, %.0f instead of %.0f "
+        "pixels of silhouette differ)\n",
+        whole ? "error" : "warning", rel, anchor.dx2 / 2.0, anchor.dy2 / 2.0, anchor.best, anchor.mismatch);
+    if(whole) {
+        r->errors++;
+    } else {
+        r->warnings++;
+    }
 }
 
-static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const char *report_file) {
+// asset: check only the frames of this game file (e.g. FIGHTR0), and say whether it passes; NULL: the whole pack.
+static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const char *report_file, const char *asset) {
     report r = {NULL, 0, 0};
     if(report_file != NULL) {
         make_parent_dirs(report_file);
@@ -909,7 +1250,11 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
         }
         return 1;
     }
-    say(&r, "HD pack %s, scale %d\n\nProblems:\n", pack_dir, pack.scale);
+    if(asset != NULL) {
+        say(&r, "HD pack %s, scale %d, asset %s\n\nProblems:\n", pack_dir, pack.scale, asset);
+    } else {
+        say(&r, "HD pack %s, scale %d\n\nProblems:\n", pack_dir, pack.scale);
+    }
 
     budget budgets[64];
     int budget_count = 0;
@@ -925,6 +1270,10 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
     for(int i = 0; i < inv->count; i++) {
         const hd_frame *f = &inv->frames[i];
         frame_art[i] = -1;
+        frame_budget[i] = -1;
+        if(asset != NULL && strcmp(f->key.file, asset) != 0) {
+            continue;
+        }
         frame_budget[i] = budget_index(budgets, &budget_count, f->key.file);
         budget *b = &budgets[frame_budget[i]];
         b->frames++;
@@ -1008,15 +1357,7 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
             free(rgba);
             continue;
         }
-        double diff = silhouette_difference(f, rgba, aw, &fs);
-        if(diff > SILHOUETTE_LIMIT) {
-            say(&r,
-                "  warning: %s.png silhouette differs from the original in as many pixels as %.0f%% of its opaque "
-                "ones\n",
-                rel, diff * 100.0);
-            r.warnings++;
-        }
-        free(rgba);
+        check_art_shape(&r, rel, f, &fs, rgba);
         cost->art_texels = (double)aw * ah;
         cost->rgba_bytes = (double)aw * ah * 4.0;
         cost->bc7_bytes = bc7_size(aw, ah);
@@ -1045,8 +1386,18 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
             path_printf(file, sizeof(file), "%s.%s.png", base, map_suffix[m]);
             int mw = 0, mh = 0;
             uint8_t *map = read_rgba(file, &mw, &mh);
+            hd_art_normals normals = {0, 0};
+            if(map != NULL && mw == aw && mh == ah && m == 0) {
+                hd_art_check_normals(map, rgba, aw * ah, &normals);
+            }
             if(map == NULL || mw != aw || mh != ah) {
                 say(&r, "  error: %s.%s.png cannot be read or differs in size from the art\n", rel, map_suffix[m]);
+                r.errors++;
+            } else if(normals.bad > normals.texels * NORMALS_LIMIT) {
+                say(&r,
+                    "  error: %s.normal.png: %d of %d texels are not normals of length 1 facing the viewer (RGB = "
+                    "normal * 0.5 + 0.5)\n",
+                    rel, normals.bad, normals.texels);
                 r.errors++;
             } else {
                 cost->mask_texels += (double)mw * mh;
@@ -1055,12 +1406,16 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
             }
             free(map);
         }
+        free(rgba);
     }
 
     // Parallax layers: every image of a set at the scale of the pack, its scene a background of the game
     char scenes[32][16];
     const int scene_count = list_parallax_scenes(pack_dir, scenes, 32);
     for(int s = 0; s < scene_count; s++) {
+        if(asset != NULL && strcmp(scenes[s], asset) != 0) {
+            continue;
+        }
         parallax_set set;
         char rel[256];
         path_printf(rel, sizeof(rel), "parallax/%s/layers.tsv", scenes[s]);
@@ -1098,7 +1453,7 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
 
     // HUD theme
     char *hud_text = NULL;
-    const int hud = read_hud_theme(pack_dir, &hud_text);
+    const int hud = asset == NULL ? read_hud_theme(pack_dir, &hud_text) : 0;
     if(hud != 0) {
         name_set_add(&used, "hud.tsv");
     }
@@ -1111,7 +1466,17 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
 
     qsort(used.names, (size_t)used.count, sizeof(char *), compare_strings);
     int orphans = 0;
-    find_orphans(pack_dir, "", &used, &r, &orphans);
+    if(asset == NULL) {
+        find_orphans(pack_dir, "", &used, &r, &orphans);
+    } else {
+        // Only the asset's own folder: art under by-fingerprint/ may belong to other files
+        for(int k = 0; k < 2; k++) {
+            char rel[64];
+            path_printf(rel, sizeof(rel), "%s/%s", k == 0 ? "af" : "bk", asset);
+            path_printf(file, sizeof(file), "%s/%s", pack_dir, rel);
+            find_orphans(file, rel, &used, &r, &orphans);
+        }
+    }
     if(missing > 20 || orphans > 20) {
         say(&r, "  (only the first 20 missing frames and orphans are listed)\n");
     }
@@ -1159,6 +1524,21 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
         inv->mixed);
     say(&r, "\nResult: %d of %d frames covered (%d missing), %d errors, %d warnings, %d orphans\n", total_covered,
         total_frames, missing, r.errors, r.warnings, orphans);
+    if(asset != NULL) {
+        // The exit gate of an asset (docs/hd-remaster/22-phase11-results.md): every frame covered, no errors or
+        // orphans; warnings need a look in the viewer
+        if(total_frames == 0) {
+            say(&r, "Asset %s: UNKNOWN (no frames of that name)\n", asset);
+        } else if(r.errors > 0 || orphans > 0) {
+            say(&r, "Asset %s: FAIL (%d errors, %d orphans)\n", asset, r.errors, orphans);
+        } else if(missing > 0) {
+            say(&r, "Asset %s: IN PROGRESS (%d of %d frames covered)\n", asset, total_covered, total_frames);
+        } else if(r.warnings > 0) {
+            say(&r, "Asset %s: PASS, %d warnings to review in the viewer\n", asset, r.warnings);
+        } else {
+            say(&r, "Asset %s: PASS\n", asset);
+        }
+    }
 
     for(int k = 0; k < checked_count; k++) {
         omf_free(checked[k]);
@@ -1174,7 +1554,7 @@ static int cmd_validate(const hd_inventory *inv, const char *pack_dir, const cha
     if(r.out != NULL) {
         fclose(r.out);
     }
-    return (missing == 0 && r.errors == 0 && orphans == 0) ? 0 : 1;
+    return (missing == 0 && r.errors == 0 && orphans == 0 && total_frames > 0) ? 0 : 1;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1275,8 +1655,9 @@ static int compare_by_height(const void *a, const void *b) {
     return ia->frame - ib->frame;
 }
 
+// partial: frames without art are left out (the game draws the original for them); else they are an error.
 static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *out_dir, const char *file_stem,
-                     FILE *index, double *bytes) {
+                     FILE *index, double *bytes, bool partial) {
     pack_image *images = calloc((size_t)inv->count, sizeof(pack_image));
     int count = 0;
     char file[1024];
@@ -1304,6 +1685,9 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
         memset(&probe, 0, sizeof(probe));
         probe.version = PNG_IMAGE_VERSION;
         if(!png_image_begin_read_from_file(&probe, file)) {
+            if(partial) {
+                continue;
+            }
             fprintf(stderr, "hdtool: %s has no art (run validate first)\n", f->path);
             free(images);
             return 1;
@@ -1324,10 +1708,23 @@ static int pack_file(const hd_inventory *inv, const char *pack_dir, const char *
         }
         count++;
     }
+    // Arrays of an earlier pack run that this one may not write
+    for(int kind = 0; kind < PACK_KINDS; kind++) {
+        path_printf(file, sizeof(file), "%s/%s%s.ktx2", out_dir, file_stem, pack_kind_suffix[kind]);
+        remove(file);
+    }
     if(count == 0) {
-        fprintf(stderr, "hdtool: no frames of %s in the inventory\n", file_stem);
+        bool known = false;
+        for(int i = 0; i < inv->count && !known; i++) {
+            known = strcmp(inv->frames[i].key.file, file_stem) == 0;
+        }
         free(images);
-        return 1;
+        if(!known) {
+            fprintf(stderr, "hdtool: no frames of %s in the inventory\n", file_stem);
+            return 1;
+        }
+        printf("hdtool: %s: no art yet\n", file_stem);
+        return 0;
     }
 
     // Shelf packing, tallest first
@@ -1520,16 +1917,72 @@ static int pack_parallax(const hd_inventory *inv, const char *pack_dir, const ch
     return ok ? 0 : 1;
 }
 
-static int cmd_pack(const hd_inventory *inv, const char *pack_dir, const char *out_dir, int nfiles, char **files) {
+// Lines of an index file (atlas.tsv, parallax.tsv) whose texture (third field) is not one of the names: the lines
+// of the files that an update leaves as they are. With prefix, a texture matches a name as prefix + name.
+static char *kept_index_lines(const char *file, int nfiles, char **names, const char *prefix) {
+    FILE *in = fopen(file, "rb");
+    if(in == NULL) {
+        return omf_strdup("");
+    }
+    size_t size = 0, cap = 4096;
+    char *out = malloc(cap);
+    out[0] = '\0';
+    char line[512];
+    while(fgets(line, sizeof(line), in) != NULL) {
+        if(line[0] == '#') {
+            continue;
+        }
+        const char *tab1 = strchr(line, '\t');
+        const char *tab2 = tab1 != NULL ? strchr(tab1 + 1, '\t') : NULL;
+        const char *tab3 = tab2 != NULL ? strchr(tab2 + 1, '\t') : NULL;
+        if(tab3 == NULL) {
+            continue;
+        }
+        char texture[64];
+        path_printf(texture, sizeof(texture), "%.*s", (int)(tab3 - tab2 - 1), tab2 + 1);
+        bool named = false;
+        for(int i = 0; i < nfiles && !named; i++) {
+            frame_key tmp;
+            frame_key_set(&tmp, FRAME_SOURCE_BK, names[i], 0, 0, 0);
+            char name[64];
+            path_printf(name, sizeof(name), "%s%s", prefix, tmp.file);
+            named = strcmp(texture, name) == 0;
+        }
+        if(!named) {
+            const size_t len = strlen(line);
+            while(size + len + 1 > cap) {
+                cap *= 2;
+                out = realloc(out, cap);
+            }
+            memcpy(out + size, line, len + 1);
+            size += len;
+        }
+    }
+    fclose(in);
+    return out;
+}
+
+// partial: frames without art are left out. update: only the files named are packed again; the index lines and
+// arrays of the other files in out_dir stay.
+static int cmd_pack(const hd_inventory *inv, const char *pack_dir, const char *out_dir, int nfiles, char **files,
+                    bool partial, bool update) {
     make_dirs(out_dir);
     char file[1024];
+    path_printf(file, sizeof(file), "%s/atlas.tsv", out_dir);
+    char *kept_atlas = update ? kept_index_lines(file, nfiles, files, "") : omf_strdup("");
+    path_printf(file, sizeof(file), "%s/parallax.tsv", out_dir);
+    char *kept_parallax = update ? kept_index_lines(file, nfiles, files, "PLX-") : omf_strdup("");
     path_printf(file, sizeof(file), "%s/atlas.tsv", out_dir);
     FILE *index = fopen(file, "wb");
     if(index == NULL) {
         fprintf(stderr, "hdtool: cannot write %s\n", file);
+        omf_free(kept_atlas);
+        omf_free(kept_parallax);
         return 2;
     }
     fprintf(index, "# path\tfingerprint\ttexture\tlayer\tx\ty\twidth\theight\tcolormask\n");
+    fputs(kept_atlas, index);
+    omf_free(kept_atlas);
     double bytes = 0;
     int ret = 0;
     if(nfiles > 0) {
@@ -1538,13 +1991,13 @@ static int cmd_pack(const hd_inventory *inv, const char *pack_dir, const char *o
             frame_key tmp;
             frame_key_set(&tmp, FRAME_SOURCE_BK, files[i], 0, 0, 0); // upper case, without extension
             path_printf(stem, sizeof(stem), "%s", tmp.file);
-            ret = pack_file(inv, pack_dir, out_dir, stem, index, &bytes);
+            ret = pack_file(inv, pack_dir, out_dir, stem, index, &bytes, partial);
         }
     } else {
         // Every game file, in inventory order
         for(int i = 0; i < inv->count && ret == 0; i++) {
             if(i == 0 || strcmp(inv->frames[i].key.file, inv->frames[i - 1].key.file) != 0) {
-                ret = pack_file(inv, pack_dir, out_dir, inv->frames[i].key.file, index, &bytes);
+                ret = pack_file(inv, pack_dir, out_dir, inv->frames[i].key.file, index, &bytes, partial);
             }
         }
     }
@@ -1555,13 +2008,15 @@ static int cmd_pack(const hd_inventory *inv, const char *pack_dir, const char *o
     const int scene_count = ret == 0 ? list_parallax_scenes(pack_dir, scenes, 32) : 0;
     path_printf(file, sizeof(file), "%s/parallax.tsv", out_dir);
     remove(file);
-    if(scene_count > 0) {
+    if(scene_count > 0 || kept_parallax[0] != '\0') {
         FILE *plx = fopen(file, "wb");
         if(plx == NULL) {
             fprintf(stderr, "hdtool: cannot write %s\n", file);
+            omf_free(kept_parallax);
             return 2;
         }
         fprintf(plx, "# background fingerprint\ttexture\tlayer\tx\ty\twidth\theight\tdepth (1000 = playfield)\n");
+        fputs(kept_parallax, plx);
         for(int s = 0; s < scene_count && ret == 0; s++) {
             bool named = nfiles == 0;
             for(int i = 0; i < nfiles && !named; i++) {
@@ -1575,6 +2030,7 @@ static int cmd_pack(const hd_inventory *inv, const char *pack_dir, const char *o
         }
         fclose(plx);
     }
+    omf_free(kept_parallax);
     // HUD theme: copied as it is
     path_printf(file, sizeof(file), "%s/hud.tsv", out_dir);
     remove(file);
@@ -1744,9 +2200,12 @@ static int usage(void) {
                     "  hdtool export      <resource dir> <out dir>\n"
                     "  hdtool placeholder <resource dir> <pack dir> [scale: 2, 4 or 8; default 4] [--normals] "
                     "[--parallax] [--hud]\n"
-                    "  hdtool validate    <resource dir> <pack dir> [report.txt]\n"
+                    "  hdtool kit         <resource dir> <file> <out dir> [scale: 1 to 8; default 4]\n"
+                    "  hdtool mock        <resource dir> <file> <pack dir> [scale] [--images N] "
+                    "[--defect shift|size|mask|normal|orphan]\n"
+                    "  hdtool validate    <resource dir> <pack dir> [report.txt] [--asset <file>]\n"
                     "  hdtool check-keys  <resource dir>\n"
-                    "  hdtool pack        <resource dir> <pack dir> <out dir> [file...]\n");
+                    "  hdtool pack        <resource dir> <pack dir> <out dir> [--partial] [--update] [file...]\n");
     return 2;
 }
 
@@ -1792,11 +2251,64 @@ int main(int argc, char *argv[]) {
             ret = usage();
         }
     } else if(strcmp(cmd, "pack") == 0 && argc >= 5) {
-        ret = cmd_pack(&inv, argv[3], argv[4], argc - 5, argv + 5);
+        // Options first, then the files
+        bool partial = false, update = false;
+        int first = 5;
+        for(; first < argc && argv[first][0] == '-'; first++) {
+            if(strcmp(argv[first], "--partial") == 0) {
+                partial = true;
+            } else if(strcmp(argv[first], "--update") == 0) {
+                update = true;
+            } else {
+                break;
+            }
+        }
+        if((first < argc && argv[first][0] == '-') || (update && first == argc)) {
+            ret = usage(); // an unknown option, or --update without files
+        } else {
+            ret = cmd_pack(&inv, argv[3], argv[4], argc - first, argv + first, partial, update);
+        }
+    } else if(strcmp(cmd, "kit") == 0 && (argc == 5 || argc == 6)) {
+        const int scale = argc == 6 ? atoi(argv[5]) : 4;
+        ret = scale >= 1 && scale <= 8 ? cmd_kit(&inv, argv[3], argv[4], scale) : usage();
+    } else if(strcmp(cmd, "mock") == 0 && argc >= 5) {
+        int scale = 4, max_images = 0, defect = 0, numbers = 0;
+        bool args_ok = true;
+        for(int i = 5; i < argc && args_ok; i++) {
+            if(strcmp(argv[i], "--images") == 0 && i + 1 < argc) {
+                max_images = atoi(argv[++i]);
+                args_ok = max_images > 0;
+            } else if(strcmp(argv[i], "--defect") == 0 && i + 1 < argc) {
+                const char *name = argv[++i];
+                defect = -1;
+                for(int d = 1; d < MOCK_DEFECTS; d++) {
+                    defect = strcmp(name, mock_defects[d]) == 0 ? d : defect;
+                }
+                args_ok = defect > 0;
+            } else {
+                scale = atoi(argv[i]);
+                args_ok = numbers++ == 0 && scale >= 1 && scale <= 8;
+            }
+        }
+        ret = args_ok ? cmd_mock(&inv, argv[3], argv[4], scale, max_images, defect) : usage();
     } else if(strcmp(cmd, "check-keys") == 0 && argc == 3) {
         ret = cmd_check_keys(&inv, argv[2]);
-    } else if(strcmp(cmd, "validate") == 0 && (argc == 4 || argc == 5)) {
-        ret = cmd_validate(&inv, argv[3], argc == 5 ? argv[4] : NULL);
+    } else if(strcmp(cmd, "validate") == 0 && argc >= 4 && argc <= 7) {
+        const char *report_file = NULL;
+        char asset[FRAME_KEY_FILE_SIZE] = "";
+        bool args_ok = true;
+        for(int i = 4; i < argc && args_ok; i++) {
+            if(strcmp(argv[i], "--asset") == 0 && i + 1 < argc && asset[0] == '\0') {
+                frame_key tmp;
+                frame_key_set(&tmp, FRAME_SOURCE_BK, argv[++i], 0, 0, 0); // upper case, without extension
+                path_printf(asset, sizeof(asset), "%s", tmp.file);
+            } else if(report_file == NULL && argv[i][0] != '-') {
+                report_file = argv[i];
+            } else {
+                args_ok = false;
+            }
+        }
+        ret = args_ok ? cmd_validate(&inv, argv[3], report_file, asset[0] ? asset : NULL) : usage();
     } else {
         ret = usage();
     }

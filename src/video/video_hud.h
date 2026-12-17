@@ -29,7 +29,8 @@ typedef enum video_hud_color
     VIDEO_HUD_TRAIL,       ///< Damage that was just taken: drains away after a moment
     VIDEO_HUD_TEXT,        ///< Letters
     VIDEO_HUD_TEXT_SHADOW, ///< Shadow and outline of the letters
-    VIDEO_HUD_COLOR_COUNT
+    VIDEO_HUD_COLOR_COUNT,
+    VIDEO_HUD_CUSTOM = 255, ///< The item's own colour (rgba), not themed: the art viewer's marks
 } video_hud_color;
 
 typedef enum video_hud_kind
@@ -46,6 +47,7 @@ typedef struct video_hud_item {
     uint8_t color;       ///< video_hud_color
     uint8_t anchor;      ///< video_anchor
     uint8_t glyph;       ///< Glyph index (character code - VIDEO_HUD_FIRST_GLYPH)
+    uint8_t rgba[4];     ///< Colour for VIDEO_HUD_CUSTOM, straight alpha
 } video_hud_item;
 
 /**

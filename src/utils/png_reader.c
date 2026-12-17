@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <png.h>
 #include <stdint.h>
+#include <string.h>
 
 static_assert(PNG_LIBPNG_VER >= 10600, "libpng version should be 1.6.0 or later");
 
@@ -192,6 +193,25 @@ bool read_paletted_png_from_memory(const unsigned char *buffer, size_t size, uns
     return valid;
 }
 
+unsigned char *read_rgba_png(const path *filename, int *w, int *h) {
+    png_image image;
+    memset(&image, 0, sizeof(image));
+    image.version = PNG_IMAGE_VERSION;
+    if(!png_image_begin_read_from_file(&image, path_c(filename))) {
+        return NULL;
+    }
+    image.format = PNG_FORMAT_RGBA;
+    unsigned char *data = omf_malloc(PNG_IMAGE_SIZE(image));
+    if(!png_image_finish_read(&image, NULL, data, 0, NULL)) {
+        png_image_free(&image);
+        omf_free(data);
+        return NULL;
+    }
+    *w = (int)image.width;
+    *h = (int)image.height;
+    return data;
+}
+
 #else // PNG_FOUND
 
 bool read_paletted_png(const path *filename, unsigned char *dst) {
@@ -203,6 +223,11 @@ bool read_paletted_png_from_memory(const char *buffer, size_t size, unsigned cha
                                    bool allow_transparency, vga_palette *pal) {
     PERROR("PNG reading is not supported in current build!");
     return false;
+}
+
+unsigned char *read_rgba_png(const path *filename, int *w, int *h) {
+    PERROR("PNG reading is not supported in current build!");
+    return NULL;
 }
 
 #endif // PNG_FOUND

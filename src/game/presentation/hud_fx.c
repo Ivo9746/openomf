@@ -133,6 +133,7 @@ static video_hud_item *add_item(video_hud *out, uint8_t kind, uint8_t color, uin
     item->color = color;
     item->anchor = anchor;
     item->glyph = 0;
+    memset(item->rgba, 0, sizeof(item->rgba));
     return item;
 }
 

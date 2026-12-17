@@ -65,7 +65,7 @@ Each phase ends with an **exit gate**. A phase isn't started until the previous 
 
 ### Phase 11: Art integration (per robot, per arena) — by your artists
 - The pipeline, validator and in-game viewer support artist iteration; one HAR goes end to end first as a pilot.
-- **Exit gate per asset:** validator clean (coverage, silhouette diff, anchors), visual review in the viewer.
+- **Exit gate per asset:** validator clean (coverage, silhouette diff, anchors), visual review in the viewer. *(Pipeline done: see [doc 22](22-phase11-results.md). Kit, `validate --asset`, viewer, `pack --partial --update`, and a Jaguar pilot with a pretend delivery. The real art, and where it comes from, is still open.)*
 
 ### Phase 12: Windows release packaging
 - Installer, `%APPDATA%` user data, optional HD pack downloads, first-run settings, optional signing.

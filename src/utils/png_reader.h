@@ -23,6 +23,8 @@
  * @return true on success, false on failure
  */
 bool read_paletted_png(const path *filename, unsigned char *dst);
+/** @brief An RGBA PNG (any PNG, converted to 8-bit straight RGBA): w * h * 4 bytes to omf_free(), or NULL. */
+unsigned char *read_rgba_png(const path *filename, int *w, int *h);
 bool read_paletted_png_from_memory(const unsigned char *buf, size_t len, unsigned char *dst, int *w, int *h,
                                    bool allow_transparency, vga_palette *pal);
 

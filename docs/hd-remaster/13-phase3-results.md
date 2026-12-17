@@ -91,6 +91,9 @@ hdtool pack        <resource dir> <pack dir> <out dir> <file>...
 hdtool check-keys  <resource dir>
 ```
 
+Phase 11 added `kit`, `mock`, `validate ... --asset <file>` and `pack ... --partial --update`: see
+[doc 22](22-phase11-results.md).
+
 - **inventory:** one line per frame: path key, fingerprint, size, origin, palette ranges, pilot colours, and the
   first frame with the same image.
 - **export** (for artists): every frame as RGBA preview PNG and as indexed PNG with the scene's palette (HARs with

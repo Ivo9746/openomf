@@ -334,7 +334,7 @@ static void draw_surface(void *userdata, const surface *src_surface, irect *dst,
     if(atlas_get(ctx->atlas, src_surface, &tx, &ty, &tw, &th)) {
         object_array_add(ctx->objects, dst->x, dst->y, dst->w, dst->h, tx, ty, tw, th, flip_mode,
                          src_surface->transparent, remap_offset, remap_rounds, palette_offset, palette_limit, opacity,
-                         options);
+                         options & ~(unsigned int)SPRITE_NO_HD);
     }
 }
 
