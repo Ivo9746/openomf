@@ -24,7 +24,7 @@ announcements.
 | Earlier goldens and traces unchanged | Traces and presentation events: unchanged. Images: unchanged with HUD CLASSIC, except 11 lit images with an announcement in them. |
 | Benchmark: 4K | RTX 3060 Ti, 2880×2160 HD layer, all effects on: classic HUD 138.4 FPS, HD HUD **140.8 FPS, 99th percentile 7.42 ms**, both the same. See [Benchmark](#benchmark). |
 | Full suite Debug and Release | `ctest -E soak`: 301 of 301 in Release and in Debug: the 293 of Phase 9 plus the 8 `shot-hud` tests. `openomf_test_main`: 361 of 361. |
-| CI on Windows and Linux | Filled in after the push. |
+| CI on Windows and Linux | Commit `2ad991f4`: HD regression run 50051809989 passed on Windows and on Linux (gcc with warnings as errors). HD release run 50051809645 built the installer and ZIP and passed the install test. |
 
 ## What changed
 
