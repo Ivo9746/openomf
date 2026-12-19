@@ -790,7 +790,7 @@ static bool remaster_frame(remaster_jobs *jobs, const hd_frame *f) {
     const bool plates = jobs->plates || f->w >= 32 || f->h >= 32;
     const remaster_options options = remaster_sprite_options();
     float *art =
-        plates ? remaster_facets(src, f->w, f->h, scale, 0.16f) : remaster_image(src, f->w, f->h, scale, &options);
+        plates ? remaster_facets(src, f->w, f->h, scale, 0.24f) : remaster_image(src, f->w, f->h, scale, &options);
     free(src);
 
     const int w = f->w * scale, h = f->h * scale;

@@ -88,9 +88,17 @@ static int count_alike(const float *img, int w, int h, int x, int y, float limit
     return n;
 }
 
+// Is this pixel in a part of the image, not in a small detail? A dark rim along the outline is one pixel wide.
+static bool is_part(const float *img, int w, int h, int x, int y) {
+    const int alike = count_alike(img, w, h, x, y, 0.1f);
+    return alike >= 3 || (alike == 2 && x > 0 && y > 0 && x < w - 1 && y < h - 1 && on_outline(img, w, x, y));
+}
+
 // The original softens some edges with a pixel in between the colours on both sides. Such a pixel is no part of its
 // own: it goes to the nearest side (clean), or one half to each (halves: 0, or 1 + which way). On the outline it goes
-// to the side that is on the outline too, so that a dark rim has no gaps.
+// to the side that is on the outline too, so that a dark rim has no gaps. A loose pixel between two parts is a soft
+// edge too when its colour is not in between: the 256 colours of the game had none that was. Lines are not loose, and
+// a loose pixel within one part is a detail (a rivet).
 static void split_soft_edges(const float *img, int w, int h, float *clean, uint8_t *halves) {
     static const int side_x[4] = {1, 0, 1, 1}, side_y[4] = {0, 1, 1, -1};
     for(int y = 1; y < h - 1; y++) {
@@ -102,20 +110,20 @@ static void split_soft_edges(const float *img, int w, int h, float *clean, uint8
             if(count_alike(img, w, h, x, y, 0.04f) > 2) {
                 continue;
             }
+            const bool loose = count_alike(img, w, h, x, y, 0.1f) <= 1;
             int best = -1;
             float most = 0.2f;
             for(int d = 0; d < 4; d++) {
                 const float *a = &img[((size_t)(y - side_y[d]) * w + x - side_x[d]) * CH];
                 const float *b = &img[((size_t)(y + side_y[d]) * w + x + side_x[d]) * CH];
                 bool between = a[0] > 0.0f && b[0] > 0.0f;
-                for(int c = 1; c < CH && between; c++) {
+                for(int c = 1; c < CH && between && !loose; c++) {
                     between = p[c] >= fminf(a[c], b[c]) - 0.02f && p[c] <= fmaxf(a[c], b[c]) + 0.02f;
                 }
                 // Straight pairs before diagonal ones
                 const float far_apart = difference(a, b) * (d < 2 ? 1.0f : 0.7f);
-                // Both sides are parts, not small details
-                if(between && far_apart > most && count_alike(img, w, h, x - side_x[d], y - side_y[d], 0.1f) >= 3 &&
-                   count_alike(img, w, h, x + side_x[d], y + side_y[d], 0.1f) >= 3) {
+                if(between && far_apart > most && is_part(img, w, h, x - side_x[d], y - side_y[d]) &&
+                   is_part(img, w, h, x + side_x[d], y + side_y[d])) {
                     most = far_apart;
                     best = d;
                 }
@@ -584,7 +592,12 @@ float *remaster_facets(const float *src, int w, int h, int scale, float soft) {
     float *clean = malloc(sizeof(float) * (size_t)bw * (size_t)bh * CH);
     memcpy(clean, img, sizeof(float) * (size_t)bw * (size_t)bh * CH);
     uint8_t *halves = calloc((size_t)bw * (size_t)bh, 1);
-    split_soft_edges(img, bw, bh, clean, halves);
+    float *before = malloc(sizeof(float) * (size_t)bw * (size_t)bh * CH);
+    for(int pass = 0; pass < 2; pass++) { // what is left of a short run in the first pass is loose in the second
+        memcpy(before, clean, sizeof(float) * (size_t)bw * (size_t)bh * CH);
+        split_soft_edges(before, bw, bh, clean, halves);
+    }
+    free(before);
     float *cells = make_cells(clean, bw, bh);
     fill_halves(clean, halves, bw, bh, cells);
     free(halves);
