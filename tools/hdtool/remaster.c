@@ -7,6 +7,7 @@
 #define BORDER 3      // original pixels around the image while filtering
 #define SUPERSAMPLE 2 // filtered at twice the scale asked for, so that edges come out anti-aliased
 #define BLUR_MAX 64
+#define FLOW 4 // values per pixel of edge_flow()
 
 static float clampf1(float v) {
     return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
@@ -144,9 +145,10 @@ static void sample(const float *img, int w, int h, int n, float x, float y, floa
     }
 }
 
-// Direction of the edges: per pixel the unit vector along the edge, and how clear the direction is (0 to 1)
-static float *edge_flow(const float *img, int w, int h, float sigma) {
-    float *t = malloc(sizeof(float) * (size_t)w * (size_t)h * 3);
+// Direction of the edges: per pixel the unit vector along the edge, how clear the direction is (0 to 1), and how much
+// of an edge it is (0 to 1): changes below noise per original pixel (k pixels here) are texture, not edges
+static float *edge_flow(const float *img, int w, int h, int k, float sigma, float noise) {
+    float *t = malloc(sizeof(float) * (size_t)w * (size_t)h * FLOW);
     for(int y = 0; y < h; y++) {
         const int yu = y > 0 ? y - 1 : y, yd = y < h - 1 ? y + 1 : y;
         for(int x = 0; x < w; x++) {
@@ -161,15 +163,16 @@ static float *edge_flow(const float *img, int w, int h, float sigma) {
                 xy += f * gx * gy;
                 yy += f * gy * gy;
             }
-            float *o = &t[((size_t)y * w + x) * 3];
+            float *o = &t[((size_t)y * w + x) * FLOW];
             o[0] = xx;
             o[1] = xy;
             o[2] = yy;
+            o[3] = 0.0f;
         }
     }
-    blur(t, w, h, 3, sigma);
+    blur(t, w, h, FLOW, sigma);
     for(size_t p = 0; p < (size_t)w * (size_t)h; p++) {
-        float *o = &t[p * 3];
+        float *o = &t[p * FLOW];
         const float xx = o[0], xy = o[1], yy = o[2];
         const float diff = sqrtf((xx - yy) * (xx - yy) + 4.0f * xy * xy);
         const float major = 0.5f * (xx + yy + diff), minor = 0.5f * (xx + yy - diff);
@@ -183,6 +186,8 @@ static float *edge_flow(const float *img, int w, int h, float sigma) {
         o[0] = tx / len;
         o[1] = ty / len;
         o[2] = major + minor > 1e-7f ? (major - minor) / (major + minor) : 0.0f;
+        const float change = 0.5f * (float)k * sqrtf(major);
+        o[3] = noise > 0.0f ? clampf1(change / noise - 1.0f) : 1.0f;
     }
     return t;
 }
@@ -192,7 +197,7 @@ static void smooth_along(const float *img, const float *flow, int w, int h, floa
     for(int y = 0; y < h; y++) {
         for(int x = 0; x < w; x++) {
             const size_t p = (size_t)y * w + x;
-            const float s = sigma * flow[p * 3 + 2];
+            const float s = sigma * flow[p * FLOW + 2] * flow[p * FLOW + 3];
             float *o = &out[p * CH];
             memcpy(o, &img[p * CH], sizeof(float) * CH);
             if(s < 0.3f) {
@@ -202,7 +207,7 @@ static void smooth_along(const float *img, const float *flow, int w, int h, floa
             const int steps = (int)ceilf(2.0f * s);
             for(int side = -1; side <= 1; side += 2) {
                 float px = (float)x, py = (float)y;
-                float dx = (float)side * flow[p * 3], dy = (float)side * flow[p * 3 + 1];
+                float dx = (float)side * flow[p * FLOW], dy = (float)side * flow[p * FLOW + 1];
                 for(int i = 1; i <= steps; i++) {
                     px += dx;
                     py += dy;
@@ -217,7 +222,7 @@ static void smooth_along(const float *img, const float *flow, int w, int h, floa
                     }
                     total += f;
                     // Follow the edge, in the same sense
-                    const float *t = &flow[((size_t)(int)(py + 0.5f) * w + (int)(px + 0.5f)) * 3];
+                    const float *t = &flow[((size_t)(int)(py + 0.5f) * w + (int)(px + 0.5f)) * FLOW];
                     const float turn = t[0] * dx + t[1] * dy < 0.0f ? -1.0f : 1.0f;
                     dx = turn * t[0];
                     dy = turn * t[1];
@@ -243,14 +248,14 @@ static void sharpen_across(const float *img, const float *flow, int w, int h, fl
     for(int y = 0; y < h; y++) {
         for(int x = 0; x < w; x++) {
             const size_t p = (size_t)y * w + x;
-            const float gx = -flow[p * 3 + 1], gy = flow[p * 3];
+            const float gx = -flow[p * FLOW + 1], gy = flow[p * FLOW];
             float *o = &out[p * CH];
             memcpy(o, &img[p * CH], sizeof(float) * CH);
             float ahead, behind;
             sample(soft, w, h, 1, (float)x + gx * sigma, (float)y + gy * sigma, &ahead);
             sample(soft, w, h, 1, (float)x - gx * sigma, (float)y - gy * sigma, &behind);
             const float bend = ahead + behind - 2.0f * soft[p];
-            const float amount = clampf1((fabsf(bend) - 0.002f) / 0.01f);
+            const float amount = clampf1((fabsf(bend) - 0.002f) / 0.01f) * flow[p * FLOW + 3];
             if(amount <= 0.0f) {
                 continue;
             }
@@ -281,12 +286,12 @@ static void sharpen_across(const float *img, const float *flow, int w, int h, fl
 // ---------------------------------------------------------------------------------------------------------------
 
 remaster_options remaster_sprite_options(void) {
-    const remaster_options o = {4, 1.3f, 0.45f, false};
+    const remaster_options o = {4, 1.3f, 0.45f, 0.0f, false};
     return o;
 }
 
 remaster_options remaster_background_options(void) {
-    const remaster_options o = {2, 0.6f, 0.3f, true};
+    const remaster_options o = {2, 0.8f, 0.3f, 0.12f, true};
     return o;
 }
 
@@ -320,7 +325,7 @@ float *remaster_image(const float *src, int w, int h, int scale, const remaster_
             }
             add_scaled_up(rest, bw, bh, k, 1.0f, img);
         }
-        float *flow = edge_flow(img, W, H, 0.7f * (float)k);
+        float *flow = edge_flow(img, W, H, k, 0.7f * (float)k, options->noise);
         smooth_along(img, flow, W, H, options->along * (float)k, next);
         sharpen_across(next, flow, W, H, 0.45f * (float)k, options->across * (float)k, img);
         free(flow);
@@ -348,35 +353,4 @@ float *remaster_image(const float *src, int w, int h, int scale, const remaster_
     }
     free(img);
     return out;
-}
-
-void remaster_normals(const float *art, int w, int h, int scale, uint8_t *out) {
-    const size_t n = (size_t)w * (size_t)h;
-    float *height = malloc(sizeof(float) * n), *wide = malloc(sizeof(float) * n), *shade = malloc(sizeof(float) * n);
-    for(size_t p = 0; p < n; p++) {
-        const float *px = &art[p * CH];
-        height[p] = wide[p] = px[0];
-        shade[p] = guide_value(px);
-    }
-    blur(height, w, h, 1, 1.1f * (float)scale);
-    blur(wide, w, h, 1, 3.0f * (float)scale);
-    blur(shade, w, h, 1, 0.45f * (float)scale);
-    for(size_t p = 0; p < n; p++) {
-        height[p] = (2.2f * height[p] + 5.0f * wide[p] + 2.0f * shade[p]) * (float)scale;
-    }
-    for(int y = 0; y < h; y++) {
-        for(int x = 0; x < w; x++) {
-            const size_t p = (size_t)y * w + x;
-            const float hx = (height[x < w - 1 ? p + 1 : p] - height[x > 0 ? p - 1 : p]) * 0.5f;
-            const float hy = (height[y < h - 1 ? p + w : p] - height[y > 0 ? p - w : p]) * 0.5f;
-            const float len = sqrtf(hx * hx + hy * hy + 1.0f);
-            out[p * 4 + 0] = (uint8_t)(clampf1(0.5f - 0.5f * hx / len) * 255.0f + 0.5f);
-            out[p * 4 + 1] = (uint8_t)(clampf1(0.5f + 0.5f * hy / len) * 255.0f + 0.5f);
-            out[p * 4 + 2] = (uint8_t)(clampf1(0.5f + 0.5f / len) * 255.0f + 0.5f);
-            out[p * 4 + 3] = (uint8_t)(clampf1(art[p * CH]) * 255.0f + 0.5f);
-        }
-    }
-    free(shade);
-    free(wide);
-    free(height);
 }

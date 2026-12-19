@@ -53,9 +53,10 @@ Switching renderer restarts the video system, as it already did.
    game's draw order, one instanced quad each, in runs per texture file. Blending is dual-source:
    `glBlendFunc(GL_ONE, GL_SRC1_COLOR)`, with premultiplied colour and a per-channel coverage factor.
    - **Sprite with HD art:** the premultiplied art. Pilot colours come from the colormask: the mask selects a
-     colour range, and the shade is looked up in the **base** palette at `pal_offset + 16·range + shade`.
-     Palette effects (HAR flashes, fades) are carried over as a transfer from base to live palette at the
-     sprite's original pixel.
+     colour range, and the shade is looked up in the palette at `pal_offset + 16·range + shade`.
+     Palette effects (HAR flashes, fades) reach pilot colours through the live palette, and other colours as a
+     transfer from base to live palette at the original pixel nearby that is most like the art (changed later, see
+     [23](23-automatic-art.md)).
    - **Sprite without HD art:** writes a hole (alpha 0) over exactly the 320×200 pixels the original sprite covers,
      including the transparency noise of fading objects.
    - **Effect draws** (shadows, additive glow, translucency, remapped draws) add nothing to the HD layer. They stay

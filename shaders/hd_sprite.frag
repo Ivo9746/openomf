@@ -53,6 +53,14 @@ vec3 base_color(int index) {
     return texelFetch(base_palette, ivec2(index, 0), 0).rgb;
 }
 
+// The colour of an index on screen now: palette effects (HAR flashes, scene fades), and the remap of SPRITE_REMAP
+vec3 live_color(int index) {
+    if((params.w & 1) != 0) {
+        index = int(texelFetch(remaps, ivec2(index, pal.z), 0).r);
+    }
+    return texelFetch(palette, ivec2(index, 0), 0).rgb;
+}
+
 // Same as hd_post.frag: change c the way p became f.
 vec3 transfer(vec3 c, vec3 f, vec3 p) {
     const float EPS = 1.0 / 1024.0;
@@ -176,40 +184,48 @@ void draw_hd() {
     }
     vec3 rgb = art.rgb / art.a;
 
-    // Pilot colours: the art's grey level is the shade within the pilot's 16-colour ramps.
+    // Pilot colours: the art's grey level is the shade within the pilot's 16-colour ramps. The ramps are read as they
+    // are on screen now, so palette effects follow the art, not the pixels of the original.
+    float sum = 0.0;
+    vec3 tint = vec3(0.0);
     if((params.y & 4) != 0 && mask.a > 0.0) {
         vec3 w = clamp(mask.rgb / art.a, 0.0, 1.0);
-        float sum = min(w.r + w.g + w.b, 1.0);
+        sum = min(w.r + w.g + w.b, 1.0);
         float shade = clamp(rgb.r, 0.0, 1.0) * 15.0;
         int s0 = int(floor(shade));
         int s1 = min(s0 + 1, 15);
         float t = shade - float(s0);
-        vec3 tint = vec3(0.0);
         for(int k = 0; k < 3; k++) {
-            vec3 c0 = base_color(apply_offset(16 * k + s0));
-            vec3 c1 = base_color(apply_offset(16 * k + s1));
+            vec3 c0 = live_color(apply_offset(16 * k + s0));
+            vec3 c1 = live_color(apply_offset(16 * k + s1));
             tint += w[k] * mix(c0, c1, t);
         }
-        rgb = rgb * (1.0 - sum) + tint;
     }
 
-    // Palette state (HAR flashes, scene fades, remapped sprites): find the original pixel under this point, or a
-    // neighbour where the HD outline reaches past the original one, and change the colour as the palette did.
-    ivec2 texel = ivec2(floor(uv * vec2(src.zw)));
-    int index = original_index(texel);
-    const ivec2 around[4] = ivec2[](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
-    for(int i = 0; i < 4 && index == params.z; i++) {
-        index = original_index(texel + around[i]);
-    }
-    if(index != params.z) {
-        int base_index = apply_offset(index);
-        int live_index = base_index;
-        if((params.w & 1) != 0) { // SPRITE_REMAP
-            live_index = int(texelFetch(remaps, ivec2(base_index, pal.z), 0).r);
+    // Other colours: the original pixel under this point, or the one beside it with the colour most like the art
+    // (HD edges do not follow the original pixels), tells how the palette changed this colour.
+    if(sum < 1.0) {
+        ivec2 texel = ivec2(floor(uv * vec2(src.zw)));
+        int found = -1;
+        float nearest = 1e9;
+        for(int i = 0; i < 9; i++) {
+            int n = (i + 4) % 9; // the pixel under this point first
+            int index = original_index(texel + ivec2(n % 3 - 1, n / 3 - 1));
+            if(index == params.z) {
+                continue;
+            }
+            vec3 d = base_color(apply_offset(index)) - rgb;
+            float apart = dot(d, d);
+            if(apart < nearest - 1e-5) {
+                nearest = apart;
+                found = apply_offset(index);
+            }
         }
-        vec3 live = texelFetch(palette, ivec2(live_index, 0), 0).rgb;
-        rgb = transfer(rgb, live, base_color(base_index));
+        if(found >= 0) {
+            rgb = transfer(rgb, live_color(found), base_color(found));
+        }
     }
+    rgb = rgb * (1.0 - sum) + tint;
 
     float alpha = art.a * (pal.w / 255.0);
     color = vec4(rgb * alpha, alpha);

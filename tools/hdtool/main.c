@@ -4,7 +4,7 @@
  *   hdtool inventory   <resource dir> <out.tsv>
  *   hdtool export      <resource dir> <out dir>
  *   hdtool placeholder <resource dir> <pack dir> [scale] [--normals] [--parallax] [--hud]
- *   hdtool remaster    <resource dir> <pack dir> <scale> <file...>   (automatic HD art with normal maps, remaster.h)
+ *   hdtool remaster    <resource dir> <pack dir> <scale> <file...>   (automatic HD art, remaster.h)
  *   hdtool kit         <resource dir> <file> <out dir> [scale]   (art kit for one file, e.g. FIGHTR0; scale 1-8)
  *   hdtool mock        <resource dir> <file> <pack dir> [scale] [--images N] [--defect D]   (pretend delivery, tests)
  *   hdtool validate    <resource dir> <pack dir> [report.txt] [--asset <file>]   (file: e.g. FIGHTR0 or ARENA0)
@@ -760,6 +760,7 @@ typedef struct remaster_jobs {
     const hd_inventory *inv;
     const char *pack_dir;
     int scale;
+    bool plates; // a HAR file; by the file asked for, as its images can be in a scene file first
     const hd_frame **frames;
     int count;
     SDL_atomic_t next;
@@ -767,7 +768,7 @@ typedef struct remaster_jobs {
     SDL_mutex *files; // one thread writes at a time
 } remaster_jobs;
 
-// Art, colormask and normal map of one image
+// Art and colormask of one image
 static bool remaster_frame(remaster_jobs *jobs, const hd_frame *f) {
     const hd_inventory *inv = jobs->inv;
     const int scale = jobs->scale;
@@ -785,15 +786,17 @@ static bool remaster_frame(remaster_jobs *jobs, const hd_frame *f) {
             o[4 + c] = colormask ? mask[c] / 255.0f : 0.0f;
         }
     }
+    // Robots and the big texts are made of flat plates; small images in scenes (lamps, lights) have round shapes
+    const bool plates = jobs->plates || f->w >= 32 || f->h >= 32;
     const remaster_options options = remaster_sprite_options();
-    float *art = remaster_image(src, f->w, f->h, scale, &options);
+    float *art =
+        plates ? remaster_facets(src, f->w, f->h, scale, 0.16f) : remaster_image(src, f->w, f->h, scale, &options);
     free(src);
 
     const int w = f->w * scale, h = f->h * scale;
     const size_t bytes = (size_t)w * (size_t)h * 4;
-    uint8_t *color = malloc(bytes), *normal = malloc(bytes), *mask = malloc(bytes);
+    uint8_t *color = malloc(bytes), *mask = malloc(bytes);
     remaster_to_rgba(art, (size_t)w * (size_t)h, 1, color);
-    remaster_normals(art, w, h, scale, normal);
     remaster_to_rgba(art, (size_t)w * (size_t)h, 4, mask);
     free(art);
     char base[1024], file[1100];
@@ -801,15 +804,12 @@ static bool remaster_frame(remaster_jobs *jobs, const hd_frame *f) {
     art_base(f, f, base, sizeof(base), jobs->pack_dir);
     path_printf(file, sizeof(file), "%s.png", base);
     bool ok = write_rgba(file, w, h, color);
-    path_printf(file, sizeof(file), "%s.normal.png", base);
-    ok = ok && write_rgba(file, w, h, normal);
     if(colormask) {
         path_printf(file, sizeof(file), "%s.mask.png", base);
         ok = ok && write_rgba(file, w, h, mask);
     }
     SDL_UnlockMutex(jobs->files);
     free(mask);
-    free(normal);
     free(color);
     if(!ok) {
         fprintf(stderr, "hdtool: cannot write %s\n", file);
@@ -913,6 +913,7 @@ static int cmd_remaster(const hd_inventory *inv, const char *resource_dir, const
                 continue;
             }
             frames++;
+            jobs.plates = f->key.source == FRAME_SOURCE_AF;
             // An image used more often is kept by fingerprint, whichever file it is first in
             bool done = false;
             for(int k = f->first; k < i && !done; k++) {
