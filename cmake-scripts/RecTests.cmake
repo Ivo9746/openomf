@@ -60,7 +60,7 @@ endif()
 # HD pack tooling (docs/hd-remaster/13-phase3-results.md): frame inventory, artist export, placeholder pack in the HD
 # pack format, and the validator. The exit gate of Phase 3 is hdtool.validate: every original frame covered.
 if(USE_LIBPNG AND USE_CONFUSE)
-    add_executable(hdtool tools/hdtool/main.c tools/hdtool/inventory.c)
+    add_executable(hdtool tools/hdtool/main.c tools/hdtool/inventory.c tools/hdtool/remaster.c)
     target_link_libraries(hdtool PRIVATE ${CORELIBS} openomf::png openomf::confuse openomf::SDL2main)
     set(_hd_out "${CMAKE_BINARY_DIR}/hd-$<CONFIG>")
     add_test(NAME "hdtool.inventory" COMMAND hdtool inventory "${_omf_resources}" "${_hd_out}/inventory.tsv")
@@ -93,6 +93,12 @@ if(USE_LIBPNG AND USE_CONFUSE)
 
     # The art pipeline for one HAR with a pretend delivery: kit, validate --asset, five kinds of broken art, and
     # pack --partial --update (docs/hd-remaster/22-phase11-results.md).
+    # Automatic HD art of one scene: every frame covered, no errors
+    add_test(NAME "hdtool.remaster" COMMAND hdtool remaster "${_omf_resources}" "${_hd_out}/remaster" 2 ARENA0)
+    add_test(NAME "hdtool.validate-remaster" COMMAND hdtool validate "${_omf_resources}" "${_hd_out}/remaster"
+                                                     "${_hd_out}/remaster-report.txt" --asset ARENA0)
+    set_tests_properties("hdtool.remaster" PROPERTIES LABELS "hd" TIMEOUT 300 FIXTURES_SETUP hd_remaster)
+    set_tests_properties("hdtool.validate-remaster" PROPERTIES LABELS "hd" TIMEOUT 300 FIXTURES_REQUIRED hd_remaster)
     add_test(NAME "hdtool.art-pilot"
         COMMAND ${CMAKE_COMMAND}
             "-DHDTOOL=$<TARGET_FILE:hdtool>"

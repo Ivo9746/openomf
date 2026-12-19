@@ -4,6 +4,7 @@
  *   hdtool inventory   <resource dir> <out.tsv>
  *   hdtool export      <resource dir> <out dir>
  *   hdtool placeholder <resource dir> <pack dir> [scale] [--normals] [--parallax] [--hud]
+ *   hdtool remaster    <resource dir> <pack dir> <scale> <file...>   (automatic HD art with normal maps, remaster.h)
  *   hdtool kit         <resource dir> <file> <out dir> [scale]   (art kit for one file, e.g. FIGHTR0; scale 1-8)
  *   hdtool mock        <resource dir> <file> <pack dir> [scale] [--images N] [--defect D]   (pretend delivery, tests)
  *   hdtool validate    <resource dir> <pack dir> [report.txt] [--asset <file>]   (file: e.g. FIGHTR0 or ARENA0)
@@ -22,6 +23,7 @@
 #include "formats/bk.h"
 #include "formats/error.h"
 #include "inventory.h"
+#include "remaster.h"
 #include "resources/af.h"
 #include "resources/bk_info.h"
 #include "resources/frame_key.h"
@@ -36,6 +38,7 @@
 #include "utils/scale2x.h"
 #include "utils/str.h"
 #include "video/hd_pack.h"
+#include <SDL.h>
 #include <confuse.h>
 #include <math.h>
 #include <png.h>
@@ -730,6 +733,210 @@ static int cmd_placeholder(const hd_inventory *inv, const char *pack_dir, int sc
     }
     printf("hdtool: wrote %d placeholder images at %dx%s for %d frames to %s\n", written, scale,
            normals ? " with normal maps" : "", inv->count, pack_dir);
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// remaster: automatic HD art of whole game files, see remaster.h
+
+static uint8_t to_byte(float v) {
+    return (uint8_t)(v <= 0.0f ? 0.0f : (v >= 1.0f ? 255.0f : v * 255.0f + 0.5f));
+}
+
+// The colour of the art (channel 1: the colour, 4: the colormask), not multiplied by its coverage
+static void remaster_to_rgba(const float *art, size_t pixels, int channel, uint8_t *rgba) {
+    for(size_t p = 0; p < pixels; p++) {
+        const float *px = &art[p * REMASTER_CHANNELS];
+        uint8_t *o = &rgba[p * 4];
+        o[3] = to_byte(px[0]);
+        for(int c = 0; c < 3; c++) {
+            o[c] = o[3] != 0 ? to_byte(px[channel + c] / px[0]) : 0;
+        }
+    }
+}
+
+// The images to make, shared by the threads
+typedef struct remaster_jobs {
+    const hd_inventory *inv;
+    const char *pack_dir;
+    int scale;
+    const hd_frame **frames;
+    int count;
+    SDL_atomic_t next;
+    SDL_atomic_t failed;
+    SDL_mutex *files; // one thread writes at a time
+} remaster_jobs;
+
+// Art, colormask and normal map of one image
+static bool remaster_frame(remaster_jobs *jobs, const hd_frame *f) {
+    const hd_inventory *inv = jobs->inv;
+    const int scale = jobs->scale;
+    const size_t small = (size_t)f->w * (size_t)f->h;
+    const bool colormask = image_has_colormask(inv, f);
+    float *src = calloc(small * REMASTER_CHANNELS, sizeof(float));
+    for(size_t p = 0; p < small; p++) {
+        uint8_t color[4], mask[4];
+        albedo_color(f, colormask, f->pixels[p], color);
+        mask_color(f->pixels[p], mask);
+        float *o = &src[p * REMASTER_CHANNELS];
+        o[0] = color[3] / 255.0f;
+        for(int c = 0; c < 3; c++) {
+            o[1 + c] = color[3] != 0 ? color[c] / 255.0f : 0.0f;
+            o[4 + c] = colormask ? mask[c] / 255.0f : 0.0f;
+        }
+    }
+    const remaster_options options = remaster_sprite_options();
+    float *art = remaster_image(src, f->w, f->h, scale, &options);
+    free(src);
+
+    const int w = f->w * scale, h = f->h * scale;
+    const size_t bytes = (size_t)w * (size_t)h * 4;
+    uint8_t *color = malloc(bytes), *normal = malloc(bytes), *mask = malloc(bytes);
+    remaster_to_rgba(art, (size_t)w * (size_t)h, 1, color);
+    remaster_normals(art, w, h, scale, normal);
+    remaster_to_rgba(art, (size_t)w * (size_t)h, 4, mask);
+    free(art);
+    char base[1024], file[1100];
+    SDL_LockMutex(jobs->files);
+    art_base(f, f, base, sizeof(base), jobs->pack_dir);
+    path_printf(file, sizeof(file), "%s.png", base);
+    bool ok = write_rgba(file, w, h, color);
+    path_printf(file, sizeof(file), "%s.normal.png", base);
+    ok = ok && write_rgba(file, w, h, normal);
+    if(colormask) {
+        path_printf(file, sizeof(file), "%s.mask.png", base);
+        ok = ok && write_rgba(file, w, h, mask);
+    }
+    SDL_UnlockMutex(jobs->files);
+    free(mask);
+    free(normal);
+    free(color);
+    if(!ok) {
+        fprintf(stderr, "hdtool: cannot write %s\n", file);
+    }
+    return ok;
+}
+
+static int remaster_thread(void *data) {
+    remaster_jobs *jobs = data;
+    int i;
+    while((i = SDL_AtomicAdd(&jobs->next, 1)) < jobs->count) {
+        if(!remaster_frame(jobs, jobs->frames[i])) {
+            SDL_AtomicSet(&jobs->failed, 1);
+        }
+    }
+    return 0;
+}
+
+// All images, on all processor cores but two
+static bool remaster_frames(remaster_jobs *jobs) {
+    SDL_Thread *threads[64];
+    const int cores = SDL_GetCPUCount() - 2;
+    const int count = cores < 1 ? 1 : (cores > 64 ? 64 : cores);
+    jobs->files = SDL_CreateMutex();
+    for(int i = 0; i < count; i++) {
+        threads[i] = SDL_CreateThread(remaster_thread, "remaster", jobs);
+    }
+    remaster_thread(jobs); // also when no thread could be made
+    for(int i = 0; i < count; i++) {
+        SDL_WaitThread(threads[i], NULL);
+    }
+    SDL_DestroyMutex(jobs->files);
+    return SDL_AtomicGet(&jobs->failed) == 0;
+}
+
+// The background of an arena, as one layer at the depth of the playfield
+static bool remaster_background(const char *resource_dir, const char *pack_dir, const char *scene, int scale) {
+    int w, h;
+    uint8_t *pixels;
+    vga_palette pal;
+    if(!load_background(resource_dir, scene, &w, &h, &pixels, &pal)) {
+        return false;
+    }
+    float *src = calloc((size_t)w * (size_t)h * REMASTER_CHANNELS, sizeof(float));
+    for(size_t p = 0; p < (size_t)w * (size_t)h; p++) {
+        const vga_color *col = &pal.colors[pixels[p]];
+        float *o = &src[p * REMASTER_CHANNELS];
+        o[0] = 1.0f;
+        o[1] = col->r / 255.0f;
+        o[2] = col->g / 255.0f;
+        o[3] = col->b / 255.0f;
+    }
+    free(pixels);
+    const remaster_options options = remaster_background_options();
+    float *art = remaster_image(src, w, h, scale, &options);
+    free(src);
+    const int aw = w * scale, ah = h * scale;
+    uint8_t *rgba = malloc((size_t)aw * (size_t)ah * 4);
+    remaster_to_rgba(art, (size_t)aw * (size_t)ah, 1, rgba);
+    free(art);
+    char file[1024];
+    path_printf(file, sizeof(file), "%s/parallax/%s/layer0.png", pack_dir, scene);
+    bool ok = write_rgba(file, aw, ah, rgba);
+    free(rgba);
+    path_printf(file, sizeof(file), "%s/parallax/%s/layers.tsv", pack_dir, scene);
+    FILE *tsv = ok ? fopen(file, "wb") : NULL;
+    if(tsv == NULL) {
+        fprintf(stderr, "hdtool: cannot write %s\n", file);
+        return false;
+    }
+    fprintf(tsv, "# image\tdepth (1000 = playfield), back to front\nlayer0.png\t1000\n");
+    fclose(tsv);
+    return true;
+}
+
+static int cmd_remaster(const hd_inventory *inv, const char *resource_dir, const char *pack_dir, int scale, int nfiles,
+                        char **files) {
+    make_dirs(pack_dir);
+    char file[1024];
+    path_printf(file, sizeof(file), "%s/pack.ini", pack_dir);
+    FILE *ini = fopen(file, "wb");
+    if(ini == NULL) {
+        fprintf(stderr, "hdtool: cannot write %s\n", file);
+        return 2;
+    }
+    fprintf(ini, "name = \"remaster\"\nversion = \"1.0.0\"\nscale = %d\n", scale);
+    fclose(ini);
+    for(int n = 0; n < nfiles; n++) {
+        frame_key key;
+        frame_key_set(&key, FRAME_SOURCE_BK, files[n], 0, 0, 0); // upper case, without extension
+        int frames = 0;
+        remaster_jobs jobs;
+        memset(&jobs, 0, sizeof(jobs));
+        jobs.inv = inv;
+        jobs.pack_dir = pack_dir;
+        jobs.scale = scale;
+        jobs.frames = calloc((size_t)inv->count, sizeof(*jobs.frames));
+        for(int i = 0; i < inv->count; i++) {
+            const hd_frame *f = &inv->frames[i];
+            if(strcmp(f->key.file, key.file) != 0) {
+                continue;
+            }
+            frames++;
+            // An image used more often is kept by fingerprint, whichever file it is first in
+            bool done = false;
+            for(int k = f->first; k < i && !done; k++) {
+                done = inv->frames[k].first == f->first && strcmp(inv->frames[k].key.file, key.file) == 0;
+            }
+            if(!done) {
+                jobs.frames[jobs.count++] = &inv->frames[f->first];
+            }
+        }
+        const bool ok = remaster_frames(&jobs);
+        free(jobs.frames);
+        if(!ok) {
+            return 2;
+        }
+        if(frames == 0) {
+            fprintf(stderr, "hdtool: the game has no file %s\n", files[n]);
+            return 2;
+        }
+        if(strncmp(key.file, "ARENA", 5) == 0 && !remaster_background(resource_dir, pack_dir, key.file, scale)) {
+            return 2;
+        }
+        printf("hdtool: %s: %d images at %dx for %d frames\n", key.file, jobs.count, scale, frames);
+        fflush(stdout);
+    }
     return 0;
 }
 
@@ -2200,6 +2407,7 @@ static int usage(void) {
                     "  hdtool export      <resource dir> <out dir>\n"
                     "  hdtool placeholder <resource dir> <pack dir> [scale: 2, 4 or 8; default 4] [--normals] "
                     "[--parallax] [--hud]\n"
+                    "  hdtool remaster    <resource dir> <pack dir> <scale: 2, 4 or 8> <file...>\n"
                     "  hdtool kit         <resource dir> <file> <out dir> [scale: 1 to 8; default 4]\n"
                     "  hdtool mock        <resource dir> <file> <pack dir> [scale] [--images N] "
                     "[--defect shift|size|mask|normal|orphan]\n"
@@ -2250,6 +2458,10 @@ int main(int argc, char *argv[]) {
         } else {
             ret = usage();
         }
+    } else if(strcmp(cmd, "remaster") == 0 && argc >= 6) {
+        const int scale = atoi(argv[4]);
+        ret = scale == 2 || scale == 4 || scale == 8 ? cmd_remaster(&inv, argv[2], argv[3], scale, argc - 5, &argv[5])
+                                                     : usage();
     } else if(strcmp(cmd, "pack") == 0 && argc >= 5) {
         // Options first, then the files
         bool partial = false, update = false;
