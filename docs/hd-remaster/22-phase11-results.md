@@ -23,6 +23,7 @@ purpose in five ways. Where the real art comes from is still open (see [Open dec
 | Pack one asset into an existing pack | `hdtool pack ... --partial --update FIGHTR0`: the 40 delivered images replace FIGHTR0's 306 frames in a copy of the full 2× pack; the art of every other file (4835 frames) is kept line for line. Frames without art show the original in the game. |
 | Pilot: one HAR end to end | Jaguar: kit → delivery → check → pack → viewer and game. See [Pilot: Jaguar](#pilot-jaguar). |
 | Full suite Debug and Release | `ctest -E soak`: 306 of 306 in Release and in Debug: the 301 of Phase 10, `hdtool.art-pilot` and 4 `shot-viewer` tests. `openomf_test_main`: 366 of 366. |
+| CI on Windows and Linux | Commit `c63643e0`: HD regression run 50150174348 passed on Windows and on Linux (gcc with warnings as errors). The first run, 50129492132 on `994dcb5c`, passed on Windows but did not build on Linux: gcc warned that the viewer could cut off a long file name. `c63643e0` refuses such a name instead. No HD release run was started for this branch. |
 
 ## What changed
 
