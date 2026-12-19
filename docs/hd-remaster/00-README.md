@@ -32,7 +32,7 @@
 | 20 | [Phase 9 results](20-phase9-results.md) | Parallax background layers, arena ambience (embers, sparks, dust, sand), glowing hazards, hazard timing check, HD options on two pages |
 | 21 | [Phase 10 results](21-phase10-results.md) | HD HUD drawn at screen resolution: gradient bars with a damage trail, distance-field letters from the OMF font, widescreen corners, HUD theme in the HD pack, HUD check against the game state every tick, unlit announcements |
 | 22 | [Phase 11 results](22-phase11-results.md) | The art pipeline per asset: kit for artists and art guide, `validate --asset` with anchor and normal map checks, in-game viewer (`--viewer`, F7), `pack --partial --update`, Jaguar pilot with a pretend delivery and five kinds of broken art |
-| 23 | [Automatic HD art](23-automatic-art.md) | Trial: `hdtool remaster` makes HD art from the original images, with Jaguar and the stadium |
+| 23 | [Automatic HD art](23-automatic-art.md) | Trial: `hdtool remaster` makes HD art from the original images, for all robots and arenas |
 
 ---
 
