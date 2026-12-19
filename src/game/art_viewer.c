@@ -89,6 +89,7 @@ typedef struct viewer {
     af af_data;
     bk bk_data;
     bool af_loaded, bk_loaded;
+    surface backdrop; // black: the renderer does not clear the frame before, the game's backgrounds cover it
     animation *anims[MAX_ANIMS];
     int anim_ids[MAX_ANIMS];
     int anim_count;
@@ -202,6 +203,7 @@ static void viewer_free(viewer *v) {
     if(v->bk_loaded) {
         bk_free(&v->bk_data);
     }
+    surface_free(&v->backdrop);
 }
 
 static void apply_palette(const viewer *v) {
@@ -612,6 +614,7 @@ static void render(viewer *v) {
     video_render_prepare(0);
     overlay.count = 0;
     overlay.font = hud_fx_font();
+    video_draw_background(&v->backdrop);
     if(!v->is_har) {
         // Scene sprites at the animation's start position, as the scene puts them
         const vec2i start = current_anim(v)->start_pos;
@@ -659,10 +662,8 @@ static void advance_playback(viewer *v, unsigned ms) {
     }
 }
 
-static bool handle_key(viewer *v, SDL_Keycode key) {
+static void handle_key(viewer *v, SDL_Keycode key) {
     switch(key) {
-        case SDLK_ESCAPE:
-            return false;
         case SDLK_LEFT:
             v->playing = false;
             select_frame(v, v->frame - 1);
@@ -710,7 +711,6 @@ static bool handle_key(viewer *v, SDL_Keycode key) {
         default:
             break;
     }
-    return true;
 }
 
 // Mouse position in 320x200 units
@@ -802,6 +802,8 @@ bool art_viewer_run(const char *spec, const path *art_dir, const path *shot) {
     v.light_x = 160.0f;
     v.light_y = 100.0f;
     v.art_dir = art_dir;
+    surface_create(&v.backdrop, NATIVE_W, NATIVE_H);
+    surface_set_transparency(&v.backdrop, -1);
     char name[64] = "";
     int move = -1, frame = 0;
     if(!parse_spec(&v, spec, name, sizeof(name), &move, &frame) || !viewer_load(&v, name)) {
@@ -820,10 +822,14 @@ bool art_viewer_run(const char *spec, const path *art_dir, const path *shot) {
         v.pack = hd_pack_open(hd_pack_configured_dir());
     }
     log_info("Viewer: %s, %d animations", v.file, v.anim_count);
+    // The sprite cache has room for one scene: the game's sprites make way for the viewer's, and back at the end
+    video_signal_scene_change();
 
     const bool test = shot != NULL && path_is_set(shot);
     if(test) {
         shot_file = *shot;
+        // Another animation first: nothing of it may be left in the screenshot
+        select_anim(&v, anim + 1);
     }
     bool running = true, quit = false;
     int frames = 0;
@@ -835,7 +841,10 @@ bool art_viewer_run(const char *spec, const path *art_dir, const path *shot) {
                 running = false;
                 quit = true;
             } else if(e.type == SDL_KEYDOWN && !test) {
-                running = handle_key(&v, e.key.keysym.sym) && running;
+                handle_key(&v, e.key.keysym.sym);
+            } else if(e.type == SDL_KEYUP && !test && e.key.keysym.sym == SDLK_ESCAPE) {
+                // When Escape is released, not when it is pressed: the game would see it held, and pause the fight
+                running = false;
             } else if(e.type == SDL_MOUSEMOTION && !test) {
                 mouse_to_game(e.motion.x, e.motion.y, &v.light_x, &v.light_y);
             }
@@ -846,6 +855,9 @@ bool art_viewer_run(const char *spec, const path *art_dir, const path *shot) {
         render(&v);
         frames++;
         if(test && frames == 3) {
+            select_anim(&v, anim);
+            select_frame(&v, frame);
+        } else if(test && frames == 6) {
             // A few frames first, so that the pack's textures are loaded
             video_schedule_screenshot(save_shot);
             running = false;
@@ -856,6 +868,7 @@ bool art_viewer_run(const char *spec, const path *art_dir, const path *shot) {
         }
     }
     viewer_free(&v);
+    video_signal_scene_change();
     if(quit) {
         // The window was closed: the game, when the viewer was opened from it, closes too
         SDL_Event e;

@@ -213,7 +213,22 @@ An asset (one game file) is done when:
 | `hdtool.validate`, `validate-2x` | The full placeholder packs, now with the anchor and normal checks: still 0 errors and 0 warnings. |
 | All earlier tests | Unchanged. |
 
-The viewer's keys are not covered by the automated tests: the tests start it with a spec and take one screenshot.
+Each `shot-viewer` test draws another animation first, so that anything left of an earlier frame shows in the
+screenshot.
+
+The viewer's keys are not covered by the automated tests. They were checked afterwards with key messages sent to the
+game's window: every key in the table above, and F7 eight times in a row in four runs of a REC fight. That found two
+faults, both fixed:
+
+- **Earlier frames stayed on the screen**, and after F7 the fight did too. The renderer does not clear the frame
+  before, because the game's backgrounds always cover it. The viewer now draws a black background first. The golden
+  images did not change; with the new order of drawing, all four tests fail without the fix.
+- **Closing the viewer with Esc could pause the fight.** The viewer closed when Esc was pressed, and the game then saw
+  the key still held. It now closes when Esc is released. The state hashes were right in both cases; with the fix the
+  tick counter of the trace is too.
+
+The viewer also empties the renderer's sprite cache when it opens and closes, as a scene change does, so that opening it
+often in one fight cannot fill the cache.
 
 ## Open decisions
 
